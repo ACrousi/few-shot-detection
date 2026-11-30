@@ -175,6 +175,7 @@ def test_depth_failures_retain_valid_box_without_renewing_age(failure, monkeypat
 
     def measure(items, inputs):
         if inputs and inputs[0] == 'valid':
+            items[0]["_depth_source"] = dict(depth_stamp=dict(sec=1, nanosec=123))
             items[0].update(bbox3d=dict(position=[0., 0., 1.], size=[.2, .1, .01]),
                             bbox3d_status='ok')
         elif failure == 'exception':
@@ -187,6 +188,7 @@ def test_depth_failures_retain_valid_box_without_renewing_age(failure, monkeypat
         queued, _, _ = submit(pipeline, inputs=('valid', 'calibration'), captured_at=10.)
         assert completed.wait(1)
         original, _ = pipeline.latest(queued)
+        assert original[0]["bbox3d_source"]["depth_stamp"] == dict(sec=1, nanosec=123)
         for frame, now in [(2, 10.5), (3, 11.)]:
             clock[0] = now
             completed.clear()

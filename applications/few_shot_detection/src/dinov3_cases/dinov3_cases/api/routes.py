@@ -233,7 +233,9 @@ def create_app(node):
     @app.get("/api/detections")
     def detections():
         with node.lock:
-            return jsonify(detections=node.detections)
+            response = jsonify(detections=node.detections)
+            response.headers["X-Detection-Schema-Version"] = "1"
+            return response
 
     @app.get("/api/object_visualizations")
     def object_visualizations():

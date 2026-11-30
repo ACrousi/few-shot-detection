@@ -1,4 +1,7 @@
 """ROS RGB-D conversion and CPU RANSAC bounding-box estimation."""
+import hashlib
+import json
+
 from cv_bridge import CvBridgeError
 from dinov3_cases.geometry.depth_bbox import attach_bboxes3d
 
@@ -16,6 +19,15 @@ def estimate_bboxes3d(bridge, param, pipeline, detections, inputs):
             depth_scale = 1.0
         else:
             raise ValueError(f"unsupported_depth_encoding:{depth_msg.encoding}")
+        calibration = dict(frame_id=info.header.frame_id, width=info.width, height=info.height,
+                           distortion_model=info.distortion_model, k=list(info.k), d=list(info.d))
+        revision = hashlib.sha256(json.dumps(calibration, sort_keys=True).encode()).hexdigest()
+        stamp = depth_msg.header.stamp
+        source = dict(depth_stamp=dict(sec=stamp.sec, nanosec=stamp.nanosec),
+                      depth_unit="mm" if depth_msg.encoding == "16UC1" else "m",
+                      calibration_version=revision)
+        for item in detections:
+            item["_depth_source"] = source
         attach_bboxes3d(
             detections, depth, info,
             depth_scale=depth_scale, ray_cache=pipeline.depth_ray_cache,

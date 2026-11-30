@@ -56,7 +56,7 @@ class _TrackerReaper:
 
 
 _CLASSIFICATION_FIELDS = ('label', 'score', 'dino_score', 'lab_score', 'candidate',
-                          'margin', 'reason', 'reference')
+                          'margin', 'reason', 'reference', 'gallery_version')
 
 
 class _Tracks:

@@ -60,6 +60,10 @@ def test_node_converts_depth_units_and_keeps_original_snapshot(encoding, scale):
     node.platform_pipeline.cloud_filter=node.cloud_filter
     node.platform_pipeline.depth_ray_cache=node.depth_ray_cache
     FewShotDetectionNode.estimate_bboxes3d(node, items, inputs)
+    source = items[0]["_depth_source"]
+    assert source["depth_unit"] == ("mm" if encoding == "16UC1" else "m")
+    assert source["depth_stamp"] == dict(sec=depth.header.stamp.sec, nanosec=depth.header.stamp.nanosec)
+    assert len(source["calibration_version"]) == 64
     assert items[0]["bbox3d"]["position"][2] == pytest.approx(1.)
     assert items[0]["bbox3d"]["method"] == "central_depth_component_plane_rectangle"
     assert items[0]["bbox3d"]["plane_backend"] == "open3d_cpu"

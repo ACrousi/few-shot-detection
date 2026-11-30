@@ -1,5 +1,7 @@
 """Text-guided proposals followed by per-object DINOv3 gallery retrieval."""
 
+import hashlib
+import io
 import math
 from pathlib import Path
 
@@ -53,6 +55,7 @@ def gallery_signature(root):
 
 class ObjectGallery:
     def __init__(self):
+        self.gallery_version = None
         self.key = None
         self.features = None
         self.labels = []
@@ -68,8 +71,13 @@ class ObjectGallery:
             return False
         features, labels, patch_banks, reference_inputs = [], [], [], []
         lab_histograms = []
+        revision = hashlib.sha256()
         for label, filename, _, _ in signature:
-            with Image.open(filename) as source:
+            path = Path(filename)
+            content = path.read_bytes()
+            revision.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+            revision.update(hashlib.sha256(content).digest())
+            with Image.open(io.BytesIO(content)) as source:
                 if source.width * source.height > 25_000_000:
                     raise ValueError(f"Reference exceeds 25 megapixels: {filename}")
                 image = ImageOps.exif_transpose(source).convert("RGBA")
@@ -82,6 +90,7 @@ class ObjectGallery:
         # Publish a complete gallery only after all references have encoded successfully.
         self.features = torch.stack(features) if features else None
         self.lab_histograms = np.stack(lab_histograms) if lab_histograms else None
+        self.gallery_version = revision.hexdigest()
         self.labels, self.key = labels, key
         self.paths = [entry[1] for entry in signature]
         self.patch_banks = patch_banks
@@ -182,6 +191,7 @@ def recognize_objects(
     for proposal,roi,row,lab_histogram,classification in zip(proposals,rois,encoded,histograms,classifications):
         prepared, patches, descriptor = row
         result = dict(proposal, **classification)
+        result["gallery_version"] = getattr(gallery, "gallery_version", None)
         if diagnostics is not None:
             # The crop already owns its pixels; retain it for on-demand diagnostics.
             context = dict(

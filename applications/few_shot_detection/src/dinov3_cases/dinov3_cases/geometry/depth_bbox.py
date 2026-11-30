@@ -250,7 +250,11 @@ def attach_bboxes3d(items, depth, info, **options):
         try:
             measured = estimate_bbox3d(
                 depth, info, item["bbox"], cloud_state=item.get("_cloud_filter_state"), **options)
-            item["bbox3d"] = fit_bbox3d_to_2d(measured, info, item["bbox"], preserve_depth=True)
+            box = fit_bbox3d_to_2d(measured, info, item["bbox"], preserve_depth=True)
+            box.update(center_m=box["position"], size_m=box["size"],
+                       pose=dict(position_m=box["position"],
+                                 orientation_xyzw=_rotation_quaternion(box["rotation"])))
+            item["bbox3d"] = box
             item["bbox3d_status"] = "ok"
         except (ValueError, cv2.error) as error:
             item["bbox3d_status"] = str(error)
@@ -298,7 +302,7 @@ def fit_bbox3d_to_2d(data, info, bbox, *, preserve_depth=False):
     target[[0, 2]] = np.clip(target[[0, 2]], 0, info.width)
     target[[1, 3]] = np.clip(target[[1, 3]], 0, info.height)
     target[2:] -= 1.
-    result = dict(data, measured_position=list(data["position"]),
+    result = dict(data, projection_fit_applied=False, measured_position=list(data["position"]),
                   measured_size=list(data["size"]), fit_target_bbox=target.tolist())
     anchor = np.asarray(data["position"], dtype=np.float64)
     scale = float(anchor[2])
@@ -383,7 +387,7 @@ def fit_bbox3d_to_2d(data, info, bbox, *, preserve_depth=False):
                 and np.all(points[:, 2] > .01)
                 and (not preserve_depth or max_error <= original_max_error + 1e-9)
                 and np.linalg.norm((projected - target) / span) < original_error):
-            result.update(position=(parameters[:3] * scale).tolist(),
+            result.update(projection_fit_applied=True, position=(parameters[:3] * scale).tolist(),
                           size=(parameters[3:] * scale).tolist(),
                           fit_error_px=max_error, fit_projected_bbox=projected.tolist(),
                           fit_status="matched" if max_error <= .25 else "approximate")

@@ -175,7 +175,8 @@ class AsyncBBox3D:
                                     + measured.get("bbox3d_status", "unknown")))
                                 self.cache[identity] = (retained, previous[1], previous[2])
                             else:
-                                self.cache[identity] = (measured, source, submitted)
+                                measurement_source = dict(source, **item.get("_depth_source", {}))
+                                self.cache[identity] = (measured, measurement_source, submitted)
                     if inputs is not None:
                         self.camera_info = inputs[1]
                     self.last_ms = (time.monotonic() - started) * 1000

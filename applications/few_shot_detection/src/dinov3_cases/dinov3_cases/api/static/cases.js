@@ -23,6 +23,30 @@ function updateGrounding(d) {
     groundingLoaded = true;
   }
 }
+function measurementSummary(item) {
+  const current = item.query_source;
+  const measured = item.bbox3d_source;
+  const parts = [];
+  const orientation = item.bbox3d?.pose?.orientation_xyzw;
+  if (orientation?.length === 4 && orientation.every(Number.isFinite)) {
+    parts.push('Box orientation XYZW [' + orientation.map(n => n.toFixed(3)).join(', ') + ']');
+  }
+  for (const [name, source] of [['Current RGB', current], ['Measurement RGB', measured]]) {
+    if (source?.frame_key) parts.push(name + ' #' + source.frame_key.join('/'));
+  }
+  function delta(label, a, b) {
+    if (!a || !b) return;
+    const seconds = (a.sec - b.sec) + (a.nanosec - b.nanosec) / 1e9;
+    if (Number.isFinite(seconds)) parts.push(label + ' ' + seconds.toFixed(3) + ' s');
+  }
+  delta('Current − Measurement', current?.stamp, measured?.stamp);
+  delta('Measurement − Depth', measured?.stamp, measured?.depth_stamp);
+  const z = item.bbox3d?.center_m?.[2];
+  if (Number.isFinite(z)) parts.push('Depth Z ' + Math.round(z * 1000) + ' mm');
+  if (measured?.frame_id) parts.push('frame ' + measured.frame_id);
+  return parts.join(' · ');
+}
+
 async function refreshDetections() {
   const r = await fetch('/api/detections');
   if (!r.ok) return;
@@ -32,14 +56,15 @@ async function refreshDetections() {
   for (const item of data.detections) {
     if (!item.label) continue;
     const row = document.createElement('p');
-    row.textContent = (item.track_id == null ? '' : 'ID ' + item.track_id + ' · ') + item.label + ' · ' + item.detection_label + ' · det ' + item.detection_score.toFixed(2) + ' · DINO ' + (item.score === null ? '—' : item.score.toFixed(3)) + ' · ' + item.reason + (item.label === 'unknown' && item.candidate ? ' · closest match ' + item.candidate : '') + (item.margin === null ? '' : ' · Lab gap ' + item.margin.toFixed(3));
+    row.textContent = (item.track_id == null ? '' : 'ID ' + item.track_id + ' · ') + item.label + ' · ' + item.detection_label + ' · det ' + (item.detection_score?.toFixed(2) ?? '—') + ' · DINO ' + (item.score == null ? '—' : item.score.toFixed(3)) + ' · ' + item.reason + (item.label === 'unknown' && item.candidate ? ' · closest match ' + item.candidate : '') + (item.margin == null ? '' : ' · Lab gap ' + item.margin.toFixed(3));
     if (item.track_status) {
       row.textContent += ' · track: ' + item.track_status;
     }
     if (item.bbox3d_status) {
       row.textContent += ' · 3D: ' + item.bbox3d_status;
-      if (Number.isFinite(item.bbox3d_age_seconds)) row.textContent += ' · depth ' + item.bbox3d_age_seconds.toFixed(1) + 's ago';
     }
+    const details = measurementSummary(item);
+    if (details) row.append(document.createElement('br'), details);
     list.append(row);
   }
 }

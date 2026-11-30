@@ -71,7 +71,9 @@ def test_current_pages_upload_reference_grid_and_source_switch(service):
     assert client.post("/api/source", data={"source": "camera"}).json == {"ok": True}
     assert node.source == "camera" and node.frame is None
     assert (node.generation, node.frame_seq) == (3, 2)
-    assert client.get("/api/detections").json == {"detections": []}
+    detections = client.get("/api/detections")
+    assert detections.json == {"detections": []}
+    assert detections.headers["X-Detection-Schema-Version"] == "1"
 
 
 def test_invalid_upload_batch_does_not_publish_partial_gallery(service):

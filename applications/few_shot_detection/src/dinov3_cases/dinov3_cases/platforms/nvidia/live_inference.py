@@ -200,6 +200,14 @@ def run_live_inference(node, pipeline):
                     continue
                 for item in detections:
                     item["bbox_visible"] = True
+            query_source = dict(frame_key=[gen, seq])
+            if header is not None:
+                query_source.update(frame_id=header.frame_id,
+                                    stamp=dict(sec=header.stamp.sec, nanosec=header.stamp.nanosec))
+            for index, item in enumerate(detections):
+                item["query_source"] = query_source
+                item["observation_id"] = f"{gen}:{seq}:{index}"
+                item.setdefault("gallery_version", None)
             bbox3d_schedule = None
             bbox3d_info = depth_inputs[1] if depth_inputs else None
             if node.param("pose_enabled") and header is not None:

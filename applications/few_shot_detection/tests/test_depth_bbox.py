@@ -196,6 +196,11 @@ def test_standard_ros_serialization_preserves_pose_class_and_bounds():
     detection = received.detections[0]
     assert detection.header == header
     assert detection.id == "1"
+    box = items[0]["bbox3d"]
+    assert box["pose"]["position_m"] == box["center_m"] == box["position"]
+    assert box["size_m"] == box["size"]
+    assert box["projection_fit_applied"]
+    assert box["pose"]["orientation_xyzw"] == pytest.approx([0., 0., 0., 1.])
     assert detection.bbox.center.position.z > 0.
     assert detection.bbox.center.orientation.w == 1.
     assert detection.bbox.size.x > .435

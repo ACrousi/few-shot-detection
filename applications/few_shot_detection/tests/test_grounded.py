@@ -108,7 +108,10 @@ def test_gallery_multi_class_unknown_and_filesystem_updates(tmp_path):
         Image.new("RGB", (32, 48), color).save(folder / "one.png")
     gallery = ObjectGallery()
     assert gallery.refresh(tmp_path, ColorEncoder(), 64, 16)
+    revision = gallery.gallery_version
+    assert len(revision) == 64
     assert not gallery.refresh(tmp_path, ColorEncoder(), 64, 16)
+    assert gallery.gallery_version == revision
     red_hist = compute_lab_histogram(Image.new("RGB", (32, 32), "red"))
     shared_hist = (red_hist + compute_lab_histogram(Image.new("RGB", (32, 32), "blue"))) / 2
     red = gallery.classify(torch.tensor([1.0, 0.0, 0.0]), 0.75, lab_histogram=red_hist)
@@ -120,6 +123,7 @@ def test_gallery_multi_class_unknown_and_filesystem_updates(tmp_path):
     Image.new("RGB", (32, 48), "red").save(tmp_path / "red/two.png")
     assert gallery.refresh(tmp_path, ColorEncoder(), 64, 16)
     assert gallery.classify(torch.tensor([1.0, 0.0, 0.0]), 0.75, lab_histogram=red_hist)["label"] == "red"
+    assert gallery.gallery_version != revision
     (tmp_path / "blue/one.png").unlink()
     assert gallery.refresh(tmp_path, ColorEncoder(), 64, 16)
     assert gallery.classify(torch.tensor([1.0, 0.0, 0.0]), 0.75, lab_histogram=red_hist)["margin"] is None

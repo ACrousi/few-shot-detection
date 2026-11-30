@@ -67,3 +67,18 @@ ROS 每筆 `Detection3D.header` 保留該量測的來源時間，陣列 header �
 `/api/status` 的 `performance.bbox3d_schedule` 顯示獨立間隔與背景量測耗時；`bbox3d_ms` 則是前景提交／讀取快取的耗時。
 參數在啟動時讀入，修改 YAML 後需重啟節點。
 
+
+### 偵測資料規格 v1
+
+`GET /api/detections` 回傳偵測清單，HTTP 回應標頭 `X-Detection-Schema-Version` 為 `1`。每筆觀測包含以下資料。
+
+| 欄位 | 定義 |
+| --- | --- |
+| `label`、`gallery_version` | 類別鍵沿用圖庫資料夾名。版本為已載入參考圖的相對路徑及檔案內容所算出的 SHA-256。追蹤沿用分類時也沿用該版號，尚未分類時為 null。 |
+| `query_source`、`observation_id` | 當前 RGB 的來源代次與影格序號。相機影格另有 ROS `frame_id` 與 `stamp`。觀測 ID 以「代次:影格:清單索引」區分單次輸出中的物件，跨幀關聯使用 `track_id`。 |
+| `bbox3d_source` | `frame_key`、`frame_id`、`stamp` 屬於產生量測的 RGB。配對深度另有 `depth_stamp` 與原始 `depth_unit`（mm 或 m）。`calibration_version` 是投影使用的座標系、解析度、畸變模型、K 與 D 的內容雜湊。快取沿用整筆量測的來源。 |
+| `bbox3d.center_m`、`bbox3d.size_m` | 最終框在來源相機座標系下的中心 XYZ，以及沿框局部 XYZ 的完整邊長，單位均為公尺。 |
+| `bbox3d.pose` | `position_m` 等於最終框中心。`orientation_xyzw` 是從框局部座標轉至來源相機座標的單位四元數。朝向的估計與退回狀態見 `bbox3d.orientation_status`。 |
+| `bbox3d.projection_fit_applied` | 只有採用求解後的框才為 true。原始框已符合投影目標時，`fit_status` 可以是 matched 且此值為 false。 |
+
+首次等待深度、量測失敗或過期時，檢查每筆的 `bbox3d_status` 與 `bbox3d` 是否存在。ROS Detection3D 的中心、旋轉與尺寸對應相同的最終量測。
