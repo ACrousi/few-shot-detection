@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from dinov3_cases.platforms import load_pipeline
 from sensor_msgs.msg import Image
 from std_msgs.msg import Header
 
@@ -46,7 +47,7 @@ def test_node_submits_each_rgb_independently_of_grounding(tmp_path, grounding_in
                   grounding_min_bbox_area=0, pose_enabled=True)
     from dinov3_cases.timing import ModelTimings
     node = SimpleNamespace(set_readiness=Mock(), readiness_lock=threading.Lock(),
-        readiness=dict(state="ready"), model_timings=ModelTimings(),
+        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='kcf'),
         lock=threading.Lock(), generation=0, source='camera', gallery_dir=tmp_path,
         frame=Image(width=100, height=80, header=Header(frame_id='camera')), frame_seq=1,
         camera_received_at=time.monotonic(), stop=threading.Event(), image_changed=threading.Event(),
@@ -76,13 +77,13 @@ def test_node_submits_each_rgb_independently_of_grounding(tmp_path, grounding_in
         assert boxes.pending[4]['frame_key'] == [0, 11]
 
     node.worker_ticks = ticks
-    encoder = Mock(description='test', device='cpu', model=object())
+    encoder = Mock(description='test', device='cpu', size=384, stride=16)
     try:
         with patch('dinov3_cases.platforms.nvidia.encoder.Encoder', return_value=encoder), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.feature_stride', return_value=16), \
                 patch('dinov3_cases.platforms.nvidia.sam3_worker.SharedMemoryGroundingDetector'), \
-                patch('dinov3_cases.platforms.nvidia.gallery_matching.ObjectGallery'), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.AsyncProposals', return_value=scheduler):
+                patch('dinov3_cases.recognition.gallery_matching.ObjectGallery'), \
+                patch('dinov3_cases.ros.live_inference.AsyncProposals', return_value=scheduler):
+            node.platform_pipeline = load_pipeline(node.param("platform_config"))
             FewShotDetectionNode.run_grounded_worker(node)
         assert len(observed) == 12
         assert measured == [(1, 'calibration')]
@@ -129,7 +130,7 @@ def coalescing_node(tmp_path):
                   pose_enabled=True)
     from dinov3_cases.timing import ModelTimings
     node = SimpleNamespace(set_readiness=Mock(), readiness_lock=threading.Lock(),
-        readiness=dict(state="ready"), model_timings=ModelTimings(),
+        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='kcf'),
         lock=threading.Lock(), generation=0, source='camera', gallery_dir=tmp_path,
         frame=Image(width=100, height=80, header=Header(frame_id='camera')), frame_seq=1,
         camera_received_at=time.monotonic(), frame_pool=SharedFramePool(),
@@ -145,15 +146,15 @@ def coalescing_node(tmp_path):
     node.depth_inputs_for = Mock(return_value=(object(), None))
     node.queue_outputs = FewShotDetectionNode.queue_outputs.__get__(node)
     node.acquire_input_frame = Mock(side_effect=lambda *a, **kw: FewShotDetectionNode.acquire_input_frame(node, *a, **kw))
-    encoder = Mock(description='test', device='cpu', model=object())
+    encoder = Mock(description='test', device='cpu', size=384, stride=16)
 
     def run(ticks):
         node.worker_ticks = ticks
         with patch('dinov3_cases.platforms.nvidia.encoder.Encoder', return_value=encoder), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.feature_stride', return_value=16), \
                 patch('dinov3_cases.platforms.nvidia.sam3_worker.SharedMemoryGroundingDetector'), \
-                patch('dinov3_cases.platforms.nvidia.gallery_matching.ObjectGallery'), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.AsyncProposals', return_value=scheduler):
+                patch('dinov3_cases.recognition.gallery_matching.ObjectGallery'), \
+                patch('dinov3_cases.ros.live_inference.AsyncProposals', return_value=scheduler):
+            node.platform_pipeline = load_pipeline(node.param("platform_config"))
             FewShotDetectionNode.run_grounded_worker(node)
         node.get_logger.return_value.error.assert_not_called()
 
@@ -260,7 +261,7 @@ def test_paused_camera_flushes_background_once_without_counting_an_extra_rgb(coa
         assert scheduler.update.call_count == 2
         assert node.performance['completed_at'] == completed
 
-    with patch('dinov3_cases.platforms.nvidia.live_inference.ResultRate', return_value=rate), \
+    with patch('dinov3_cases.ros.live_inference.ResultRate', return_value=rate), \
             patch.object(rate, 'update', wraps=rate.update) as count:
         run(ticks)
     assert count.call_count == 1

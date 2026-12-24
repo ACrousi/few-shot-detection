@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from isaac_ros_apriltag_interfaces.msg import AprilTagDetectionArray
+AprilTagDetectionArray = pytest.importorskip('isaac_ros_apriltag_interfaces.msg').AprilTagDetectionArray
 from rclpy.serialization import serialize_message, deserialize_message
 from std_msgs.msg import Header
 

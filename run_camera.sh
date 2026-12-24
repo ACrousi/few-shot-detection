@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec bash "$root/applications/few_shot_detection/run_camera.sh" "$@"
+exec bash "$root/applications/few_shot_detection/scripts/run_camera.sh" "$@"

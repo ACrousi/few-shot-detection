@@ -40,8 +40,8 @@ def detect(_):
 def test_live_timing_ignores_seed_and_duplicate_rgb(pixels):
     from dinov3_cases.timing import ModelTimings
 
-    timings = ModelTimings()
-    scheduler = AsyncProposals(factory=FakeKCF, model_timings=timings)
+    timings = ModelTimings(tracker='kcf')
+    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF, model_timings=timings)
     try:
         scheduler.update(pixels, (0, 1), 'camera', 100, detect, wait_for_initial_result=True)
         assert not timings.snapshot()['kcf']['valid']
@@ -73,7 +73,7 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
         assert key == (1, 1)
         return [dict(p, label='classified') for p in boxes], {'frame_id': 1}
 
-    scheduler = AsyncProposals(factory=factory)
+    scheduler = AsyncProposals(backend='kcf', factory=factory)
     try:
         assert scheduler.update(pixels, (1, 1), 'camera', 30, delayed, recognize=recognize) is None
         assert started.wait(3)
@@ -97,7 +97,7 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
 
 
 def test_refresh_and_repeated_empty_detections_preserve_native_track(pixels):
-    scheduler = AsyncProposals(factory=FakeKCF)
+    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
     try:
         first, _ = scheduler.update(pixels, 1, 'camera', 100, detect, wait_for_initial_result=True)
         identity = first[0]['track_id']
@@ -124,7 +124,7 @@ def test_context_reset_discards_inflight_detector_result(pixels):
         started.set()
         assert release.wait(3)
         return detect(image)
-    scheduler = AsyncProposals(factory=FakeKCF)
+    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
     try:
         scheduler.update(pixels, (1, 1), 'old', 30, delayed)
         assert started.wait(3)
@@ -142,7 +142,7 @@ def test_context_reset_discards_inflight_detector_result(pixels):
 
 @pytest.mark.parametrize('interval', [0.0, .1, 1.0])
 def test_every_interval_keeps_native_tracking_enabled(pixels, interval):
-    scheduler = AsyncProposals(factory=FakeKCF)
+    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
     try:
         result, source = scheduler.update(pixels, 1, 'camera', interval, detect,
                                           wait_for_initial_result=True)
@@ -192,7 +192,7 @@ def seed_spatial(pixels, tracker_class=SpatialKCF, **kwargs):
         tracker = tracker_class()
         trackers.append(tracker)
         return tracker
-    scheduler = AsyncProposals(factory=factory, **kwargs)
+    scheduler = AsyncProposals(backend='kcf', factory=factory, **kwargs)
     result, _ = scheduler.update(pixels, 1, 'camera', 100,
                                 lambda _: ([box(0, 'A'), box(100, 'B')], {}),
                                 wait_for_initial_result=True)
@@ -458,7 +458,7 @@ def test_context_reset_and_close_release_hidden_contexts(pixels):
 @pytest.mark.parametrize('value', [-1, True, float('nan'), float('inf')])
 def test_invalid_shadow_grace_is_rejected(value):
     with pytest.raises(ValueError, match='tracker_max_missed_seconds'):
-        AsyncProposals(max_missed_seconds=value)
+        AsyncProposals(backend='kcf', factory=FakeKCF, max_missed_seconds=value)
 
 
 def test_blocked_cleanup_does_not_stall_handoff_or_live_tracking(pixels):
@@ -476,7 +476,7 @@ def test_blocked_cleanup_does_not_stall_handoff_or_live_tracking(pixels):
         trackers.append(tracker)
         return tracker
 
-    scheduler = AsyncProposals(factory=factory)
+    scheduler = AsyncProposals(backend='kcf', factory=factory)
     commit = None
     try:
         first, _ = scheduler.update(pixels, 1, 'camera', 100,
@@ -550,7 +550,7 @@ def test_shutdown_drains_cleanup_even_when_a_retired_close_fails(pixels, caplog)
 
 def test_deferred_geometry_tracks_before_dino_and_labels_never_rewind_boxes(pixels):
     entered, release = threading.Event(), threading.Event()
-    scheduler = AsyncProposals(factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
 
     def recognize(image, proposals, key):
         entered.set()
@@ -581,7 +581,7 @@ def test_deferred_geometry_tracks_before_dino_and_labels_never_rewind_boxes(pixe
 
 
 def test_deferred_refresh_keeps_old_label_then_updates_same_identity(pixels):
-    scheduler = AsyncProposals(factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         scheduler.update(pixels, 1, 'camera', 100, lambda _: ([box(0)], {}),
@@ -612,7 +612,7 @@ def test_deferred_refresh_keeps_old_label_then_updates_same_identity(pixels):
 
 
 def test_deferred_labels_ignore_removed_objects_and_survivor_list_positions(pixels):
-    scheduler = AsyncProposals(factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         def recognize(image, p, key):
@@ -636,7 +636,7 @@ def test_deferred_labels_ignore_removed_objects_and_survivor_list_positions(pixe
 
 
 def test_deferred_context_reset_discards_stale_classification(pixels):
-    scheduler = AsyncProposals(factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         def recognize(image, p, key):
@@ -660,7 +660,7 @@ def test_deferred_context_reset_discards_stale_classification(pixels):
 
 
 def test_deferred_dino_error_keeps_geometry_and_allows_retry(pixels):
-    scheduler = AsyncProposals(factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
     try:
         def broken(*args):
             raise RuntimeError('classification failed')
@@ -683,7 +683,7 @@ def test_detection_cadence_uses_seconds_not_frame_count(pixels, monkeypatch, fra
     def detector(image):
         calls.append(clock[0])
         return detect(image)
-    scheduler = AsyncProposals(factory=FakeKCF)
+    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
     try:
         scheduler.update(pixels, 1, 'camera', 1., detector, wait_for_initial_result=True)
         clock[0] = 10.25

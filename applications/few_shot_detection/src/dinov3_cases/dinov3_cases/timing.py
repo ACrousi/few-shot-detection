@@ -13,13 +13,12 @@ class ModelTimings:
     telemetry. Durations are wall time, not GPU kernel time.
     """
 
-    SCOPES = {
-        "kcf": "live_tracker_update_wall",
-        "dinov3": "gallery_recognition_diagnostics_wall",
-        "sam3": "worker_detect_wall",
-    }
-
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, tracker):
+        self.scopes = {
+            tracker: "live_tracker_update_wall",
+            "dinov3": "gallery_recognition_diagnostics_wall",
+            "sam3": "worker_detect_wall",
+        }
         self.clock = clock
         self.lock = threading.Lock()
         self.context = None
@@ -29,7 +28,7 @@ class ModelTimings:
     def _empty(self):
         return {name: dict(last_ms=None, source_frame_id=None, generation=None,
                            completed_at=None, busy=False)
-                for name in self.SCOPES}
+                for name in self.scopes}
 
     def set_context(self, context):
         with self.lock:
@@ -75,7 +74,7 @@ class ModelTimings:
         with self.lock:
             now = self.clock()
             return {name: dict(
-                scope=self.SCOPES[name], last_ms=sample["last_ms"],
+                scope=self.scopes[name], last_ms=sample["last_ms"],
                 source_frame_id=sample["source_frame_id"], generation=sample["generation"],
                 valid=sample["completed_at"] is not None, busy=sample["busy"],
                 age_ms=(None if sample["completed_at"] is None

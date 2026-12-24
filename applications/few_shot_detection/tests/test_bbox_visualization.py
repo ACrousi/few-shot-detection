@@ -10,6 +10,7 @@ from sensor_msgs.msg import CameraInfo
 
 from dinov3_cases.api.visualization import draw_bbox3d, render_bbox_overlay
 from dinov3_cases.api.routes import create_app
+from dinov3_cases.platforms import load_pipeline
 
 
 def calibration(model="plumb_bob"):
@@ -75,7 +76,8 @@ def test_modes_share_input_without_drawing_2d_fallback_in_3d():
 @pytest.mark.parametrize("mode", ["2d", "3d"])
 def test_web_serves_only_configured_overlay_and_has_no_mode_switch(tmp_path, mode):
     lock = threading.Lock()
-    node = SimpleNamespace(gallery_dir=tmp_path, capture_camera=Mock(), lock=lock, bbox_visualization_mode=mode)
+    node = SimpleNamespace(platform_pipeline=load_pipeline("config/platforms/intel.yaml"),
+                           gallery_dir=tmp_path, capture_camera=Mock(), lock=lock, bbox_visualization_mode=mode)
     app = create_app(node)
     client = app.test_client()
     assert client.get('/overlay.jpg').status_code == 404

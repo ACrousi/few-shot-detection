@@ -2,31 +2,23 @@
 
 import hashlib
 import io
-import math
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
-import torch
-import torch.nn.functional as F
 
-from dinov3_cases.recognition.gallery_files import gallery_groups, gallery_images
-from dinov3_cases.platforms.nvidia.diagnostics import build_object_diagnostic
-
-from dinov3_cases.tracking.kcf import validate_detection_interval
+from . import GalleryDetection
+from .diagnostics import build_object_diagnostic
+from .feature_ops import FeatureOps
+from .gallery_files import gallery_groups, gallery_images
 
 
-from dinov3_cases.recognition.settings import (DEFAULT_PROMPT, validate_settings, validate_bbox_limits, validate_containment_threshold, clean_proposals)
-
-@torch.inference_mode()
-def encode_object(encoder, image, max_side, stride):
+def encode_object(encoder, image, max_side, stride, *, ops: FeatureOps):
     """Prepare a gallery/profile image and normalize its explicit model descriptor."""
     prepared = encoder.prepare_image(image, max_side, stride)
     features, vector = encoder.encode_with_descriptor(prepared)
-    if not torch.isfinite(vector).all() or vector.norm() < 1e-8:
-        raise ValueError("Invalid object descriptor.")
-    return prepared, features, F.normalize(vector, dim=0)
+    return prepared, features, ops.normalize(vector)
 
 
 def compute_lab_histogram(image):
@@ -53,8 +45,14 @@ def gallery_signature(root):
     return tuple(entries)
 
 
+def _empty_match():
+    return dict(label="unknown", score=None, candidate=None, margin=None,
+                reason="empty_gallery", dino_score=None, lab_score=None, reference=None)
+
+
 class ObjectGallery:
-    def __init__(self):
+    def __init__(self, ops: FeatureOps):
+        self.ops = ops
         self.gallery_version = None
         self.key = None
         self.features = None
@@ -81,14 +79,14 @@ class ObjectGallery:
                 if source.width * source.height > 25_000_000:
                     raise ValueError(f"Reference exceeds 25 megapixels: {filename}")
                 image = ImageOps.exif_transpose(source).convert("RGBA")
-            prepared, patches, descriptor = encode_object(encoder, image, max_side, stride)
+            prepared, patches, descriptor = encode_object(encoder, image, max_side, stride, ops=self.ops)
             lab_histograms.append(compute_lab_histogram(image))
             features.append(descriptor)
             patch_banks.append(patches)
             reference_inputs.append(prepared)
             labels.append(label)
         # Publish a complete gallery only after all references have encoded successfully.
-        self.features = torch.stack(features) if features else None
+        self.features = self.ops.stack(features) if features else None
         self.lab_histograms = np.stack(lab_histograms) if lab_histograms else None
         self.gallery_version = revision.hexdigest()
         self.labels, self.key = labels, key
@@ -99,7 +97,7 @@ class ObjectGallery:
 
     def similarities(self, descriptor, lab_histogram):
         """Return separate DINO cosine and Lab histogram similarities."""
-        dino = (self.features @ descriptor).clamp(-1, 1).cpu().numpy()
+        dino = self.ops.cosine(descriptor[None], self.features)[0]
         lab = np.sqrt(self.lab_histograms * lab_histogram).sum(axis=1).clip(0, 1)
         return dino, lab
 
@@ -123,18 +121,15 @@ class ObjectGallery:
     def classify(self, descriptor, threshold, *, lab_histogram):
         """Gate references by DINO, then choose the class with the highest Lab score."""
         if self.features is None:
-            return dict(
-                label="unknown", score=None, candidate=None, margin=None, reason="empty_gallery"
-            )
+            return _empty_match()
         dino, lab = self.similarities(descriptor, lab_histogram)
         return self._classify_scores(dino, lab, threshold)
 
     def classify_batch(self, descriptors, threshold, *, lab_histograms):
-        """One GPU matrix multiply/host transfer for all current object scores."""
+        """One backend cosine operation for all current object scores."""
         if self.features is None:
-            return [dict(label="unknown", score=None, candidate=None, margin=None,
-                         reason="empty_gallery") for _ in descriptors]
-        dino = (descriptors @ self.features.T).clamp(-1, 1).cpu().numpy()
+            return [_empty_match() for _ in descriptors]
+        dino = self.ops.cosine(descriptors, self.features)
         lab = np.sqrt(np.asarray(lab_histograms)[:,None,:] * self.lab_histograms[None,:,:]).sum(axis=2).clip(0,1)
         return [self._classify_scores(d, l, threshold) for d,l in zip(dino,lab)]
 
@@ -163,17 +158,28 @@ class ObjectGallery:
             reference=dict(case=label, name=Path(self.paths[best]).name),
         )
 
+
+def recognize_image(image, settings, detector, encoder, gallery) -> list[GalleryDetection]:
+    """Single-image workflow for platforms using the shared gallery."""
+    image = image.convert("RGB")
+    gallery.refresh(settings["gallery"], encoder, encoder.size, encoder.stride)
+    proposals = detector.detect(image, settings["prompt"], settings["box_threshold"],
+                                settings["max_detections"])
+    return recognize_objects(image, proposals, encoder, gallery, encoder.size, encoder.stride,
+                             settings["recognition_threshold"])
+
+
 def recognize_objects(
     image,
     proposals,
     encoder,
-    gallery,
+    gallery: ObjectGallery,
     max_side,
     stride,
     threshold,
     diagnostics=None,
     defer_diagnostics=False,
-):
+) -> list[GalleryDetection]:
     results = []
     if not proposals:
         return results
@@ -182,16 +188,13 @@ def recognize_objects(
     if len(encoded) != len(proposals):
         raise ValueError("Encoder did not return one result per ROI")
     histograms = [compute_lab_histogram(roi) for roi in rois]
-    if hasattr(gallery, 'classify_batch'):
-        classifications = gallery.classify_batch(
-            torch.stack([row[2] for row in encoded]), threshold, lab_histograms=histograms)
-    else:
-        classifications = [gallery.classify(row[2], threshold, lab_histogram=histogram)
-                           for row,histogram in zip(encoded,histograms)]
-    for proposal,roi,row,lab_histogram,classification in zip(proposals,rois,encoded,histograms,classifications):
+    descriptors = gallery.ops.stack([row[2] for row in encoded])
+    classifications = gallery.classify_batch(descriptors, threshold, lab_histograms=histograms)
+    for proposal, roi, row, lab_histogram, classification in zip(
+            proposals, rois, encoded, histograms, classifications, strict=True):
         prepared, patches, descriptor = row
         result = dict(proposal, **classification)
-        result["gallery_version"] = getattr(gallery, "gallery_version", None)
+        result["gallery_version"] = gallery.gallery_version
         if diagnostics is not None:
             # The crop already owns its pixels; retain it for on-demand diagnostics.
             context = dict(

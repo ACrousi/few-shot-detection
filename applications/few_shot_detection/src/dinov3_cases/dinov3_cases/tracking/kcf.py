@@ -9,11 +9,6 @@ def check_kcf():
         raise RuntimeError("OpenCV KCF is unavailable. Install opencv-contrib-python (not opencv-python).")
 
 
-def validate_detection_interval(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-        raise ValueError("detection_interval must be finite seconds >= 0")
-
-
 def validate_tracker_settings(width, height, detect_threshold):
     for name, value in (("tracker_width", width), ("tracker_height", height)):
         if type(value) is not int or not 32 <= value <= 4096:

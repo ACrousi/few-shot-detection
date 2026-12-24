@@ -1,8 +1,7 @@
-"""DINOv3 patch normalization, matching and reference-grid rendering."""
+"""DINOv3 patch normalization and matching."""
 
 import torch
 import torch.nn.functional as F
-from PIL import ImageDraw
 
 
 def preprocess_image(image, processor):
@@ -58,22 +57,3 @@ def compute_similarity_maps(features, reference_embedding):
         for chunk in reference_embedding.split(2048):
             torch.maximum(best, (target @ chunk.T).amax(dim=1), out=best)
     return score.reshape(features.shape[:-1])
-
-
-def reference_grid_image(image, stride):
-    """Draw model-input patch boundaries without rescaling."""
-    if not isinstance(stride, int) or isinstance(stride, bool) or stride <= 0:
-        raise ValueError("Patch stride must be a positive integer.")
-    if min(image.size) < stride:
-        raise ValueError("Reference is smaller than one patch.")
-    grid = image.convert("RGB").copy()
-    width, height = grid.size
-    covered_w, covered_h = width // stride * stride, height // stride * stride
-    draw = ImageDraw.Draw(grid)
-    for x in range(0, covered_w, stride):
-        draw.line((x, 0, x, covered_h - 1), fill=(255, 220, 80))
-    for y in range(0, covered_h, stride):
-        draw.line((0, y, covered_w - 1, y), fill=(255, 220, 80))
-    draw.line((covered_w - 1, 0, covered_w - 1, covered_h - 1), fill=(255, 220, 80))
-    draw.line((0, covered_h - 1, covered_w - 1, covered_h - 1), fill=(255, 220, 80))
-    return grid

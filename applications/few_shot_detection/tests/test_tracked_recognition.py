@@ -3,10 +3,12 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from dinov3_cases.platforms import load_pipeline
 import torch
 from PIL import Image
 
-from dinov3_cases.platforms.nvidia.gallery_matching import ObjectGallery, recognize_objects
+from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+from dinov3_cases.recognition.gallery_matching import ObjectGallery, recognize_objects
 from dinov3_cases.timing import ModelTimings
 from encoder_stub import ColorEncoder
 
@@ -16,7 +18,7 @@ def setup(tmp_path):
     for label in ('red', 'blue'):
         (tmp_path / label).mkdir()
         Image.new('RGB', (32, 32), label).save(tmp_path / label / 'ref.png')
-    encoder, gallery = ColorEncoder(size=32), ObjectGallery()
+    encoder, gallery = ColorEncoder(size=32), ObjectGallery(TorchFeatureOps())
     gallery.refresh(tmp_path, encoder, 32, 16)
     encoder.calls = 0
     pixels = np.zeros((40, 80, 3), dtype=np.uint8)
@@ -68,7 +70,6 @@ def test_node_worker_encodes_on_handoff_and_keeps_diagnostics_on_recognition_fra
 
     encoder, gallery, pixels = setup
     encoder.device, encoder.description = 'cpu', 'counting encoder'
-    encoder.model = object()
     gallery.refresh = Mock(return_value=False)
     scheduler = Mock(recognition_error=None, active=Mock(initialized=True), last_metrics={},
                      last_recognition=None, lock=threading.Lock())
@@ -125,7 +126,7 @@ def test_node_worker_encodes_on_handoff_and_keeps_diagnostics_on_recognition_fra
         grounding_settings=dict(prompt='box.', box_threshold=.1, detection_interval=10,
                                 recognition_threshold=.75, margin=.05),
         bbox_smoother=BBoxSmoother(1), depth_inputs_for=lambda _: None,
-        performance={}, model_timings=ModelTimings(),
+        performance={}, model_timings=ModelTimings(tracker='kcf'),
         pending_render=None, pending_publication=None,
         object_debug_revision=0, object_debug_snapshot=None,
         render_changed=threading.Event(), publish_changed=threading.Event(),
@@ -153,10 +154,10 @@ def test_node_worker_encodes_on_handoff_and_keeps_diagnostics_on_recognition_fra
     node.worker_ticks = ticks
     try:
         with patch('dinov3_cases.platforms.nvidia.encoder.Encoder', return_value=encoder), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.feature_stride', return_value=16), \
                 patch('dinov3_cases.platforms.nvidia.sam3_worker.SharedMemoryGroundingDetector'), \
-                patch('dinov3_cases.platforms.nvidia.gallery_matching.ObjectGallery', return_value=gallery), \
-                patch('dinov3_cases.platforms.nvidia.live_inference.AsyncProposals', return_value=scheduler):
+                patch('dinov3_cases.recognition.gallery_matching.ObjectGallery', return_value=gallery), \
+                patch('dinov3_cases.ros.live_inference.AsyncProposals', return_value=scheduler):
+            node.platform_pipeline = load_pipeline(node.param("platform_config"))
             FewShotDetectionNode.run_grounded_worker(node)
         assert encoder.calls == sum(len(row[1]) for row in rows if row[4] == 'dino')
         assert [row[0] for row in observations] == [row[3] for row in rows]

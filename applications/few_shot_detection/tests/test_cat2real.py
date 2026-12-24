@@ -6,9 +6,11 @@ from PIL import Image
 import pytest
 import torch
 
-from dinov3_cases.platforms.nvidia.preprocessing import MODEL_ID, prepare_cat2real_image
-from dinov3_cases.platforms.nvidia.gallery_matching import encode_object
-from dinov3_cases.platforms.nvidia.diagnostics import object_debug_views
+from dinov3_cases.platforms.nvidia.artifacts import MODEL_ID
+from dinov3_cases.platforms.nvidia.preprocessing import prepare_cat2real_image
+from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+from dinov3_cases.recognition.gallery_matching import encode_object
+from dinov3_cases.recognition.diagnostics import object_debug_views
 
 
 def test_center_white_padding_and_exact_content_geometry():
@@ -32,7 +34,7 @@ def test_heatmap_crops_centered_padding_from_both_sides():
     roi = Image.new('RGB',(16,32),'red')
     prepared = prepare_cat2real_image(roi,64)
     patches = torch.tensor([[[0.,1.],[1.,0.],[1.,0.],[0.,1.]]]*4).reshape(16,2)
-    _,metadata = object_debug_views(roi,prepared,patches,torch.tensor([[1.,0.]]),64,16)
+    _,metadata = object_debug_views(roi,prepared,patches,torch.tensor([[1.,0.]]),64,16,ops=TorchFeatureOps())
     assert metadata['content_box'] == [16,0,48,64]
     assert metadata['content_size'] == [32,64]
     assert metadata['similarity_min'] > .5
@@ -45,7 +47,7 @@ def test_encode_object_uses_explicit_embedding_instead_of_patch_mean():
         def encode_with_descriptor(self,image):
             assert image.info['content_box'] == (16,0,48,64)
             return torch.tensor([[1.,0.],[1.,0.]]),torch.tensor([0.,2.])
-    _,patches,descriptor = encode_object(Encoder(),Image.new('RGB',(16,32)),64,16)
+    _,patches,descriptor = encode_object(Encoder(),Image.new('RGB',(16,32)),64,16,ops=TorchFeatureOps())
     assert patches.shape == (2,2)
     torch.testing.assert_close(descriptor,torch.tensor([0.,1.]))
 
@@ -140,4 +142,4 @@ def test_explicit_invalid_descriptor_is_rejected(descriptor):
             return torch.ones(4, 2), descriptor
 
     with pytest.raises(ValueError, match='Invalid object descriptor'):
-        encode_object(InvalidEncoder(), Image.new('RGB', (32, 32)), 32, 16)
+        encode_object(InvalidEncoder(), Image.new('RGB', (32, 32)), 32, 16, ops=TorchFeatureOps())

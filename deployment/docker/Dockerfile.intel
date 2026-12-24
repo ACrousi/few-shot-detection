@@ -1,16 +1,33 @@
-# Planning scaffold: pass a validated target-specific ROS development image.
-# Does not install host drivers, proprietary SDKs, or compile/convert model artifacts.
-ARG BASE_IMAGE
-FROM ${BASE_IMAGE}
-ARG APP_NAME
-COPY packages/robotic_inference_sdk /opt/robotic-inference-sdk
-RUN python3 -m venv /opt/inference && /opt/inference/bin/python -m pip install --no-cache-dir /opt/robotic-inference-sdk
-ENV ROBOTIC_INFERENCE_PYTHON=/opt/inference/bin/python
-COPY application /ros_ws/src/${APP_NAME}
-WORKDIR /ros_ws
-# Base image must contain rosdep-resolved app dependencies and colcon.
-RUN /bin/bash -c 'source /opt/ros/$ROS_DISTRO/setup.bash && colcon build --packages-select "${APP_NAME}"'
-RUN /opt/inference/bin/python -m pip install --no-cache-dir /ros_ws/src/${APP_NAME}
-# Install target AI requirements into /opt/inference separately; no system-site-packages.
-# Runtime launch and device flags must be supplied for the specific application/board.
-CMD ["/bin/bash"]
+FROM ros:jazzy-ros-base
+ARG HOST_USER_UID=1000
+ARG HOST_USER_GID=1000
+USER root
+# Ubuntu Noble's base OpenCL package predates newer Intel GPUs such as Arrow Lake.
+# Use the compute runtime distributed via Intel's documented graphics PPA.
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends software-properties-common \
+      && add-apt-repository --yes --no-update ppa:kobuk-team/intel-graphics; \
+    fi
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3-venv python3-pip python3-dev build-essential git sudo \
+      ros-jazzy-cv-bridge ros-jazzy-vision-msgs \
+      ros-jazzy-camera-info-manager ros-jazzy-diagnostic-updater \
+      ros-jazzy-image-publisher ros-jazzy-tf2-sensor-msgs \
+      libgl1 libglib2.0-0 ocl-icd-libopencl1 intel-opencl-icd libze1 clinfo \
+    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+         apt-get install -y --no-install-recommends libze-intel-gpu1; fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && if getent passwd "$HOST_USER_UID" >/dev/null; then \
+         userdel "$(getent passwd "$HOST_USER_UID" | cut -d: -f1)"; fi \
+    && if ! getent group "$HOST_USER_GID" >/dev/null; then \
+         groupadd --gid "$HOST_USER_GID" admin; fi \
+    && useradd --uid "$HOST_USER_UID" --gid "$HOST_USER_GID" --create-home --shell /bin/bash admin \
+    && echo 'admin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/admin \
+    && chmod 0440 /etc/sudoers.d/admin \
+    && echo 'source /opt/ros/jazzy/setup.bash' >> /home/admin/.bashrc
+# Verify the ROS/OpenCV runtime before publishing a usable image.
+RUN bash -c 'source /opt/ros/jazzy/setup.bash && python3 -c "import ctypes; ctypes.CDLL(\"libGL.so.1\"); import cv2; import rclpy; from cv_bridge import CvBridge; from vision_msgs.msg import Detection2DArray, Detection3DArray"'
+USER admin
+WORKDIR /workspaces/few-shot-detection
+CMD ["sleep", "infinity"]

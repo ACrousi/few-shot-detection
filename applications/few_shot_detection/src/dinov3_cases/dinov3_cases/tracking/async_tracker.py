@@ -1,11 +1,11 @@
-"""Whole-frame KCF handoff, optionally publishing boxes before DINO labels."""
+"""Whole-frame tracking handoff, optionally publishing boxes before DINO labels."""
 import logging
 import math
 import queue
 import threading
 import time
 
-from dinov3_cases.tracking.kcf import KCF, validate_detection_interval
+from dinov3_cases.tracking import validate_detection_interval
 from dinov3_cases.tracking.identities import TrackIdentities, contained_track_ids
 
 
@@ -29,7 +29,7 @@ class _TrackerReaper:
     def retire(self, tracker):
         with self.start_lock:
             if self.thread is None:
-                self.thread = threading.Thread(target=self._run, name='kcf-cleanup', daemon=True)
+                self.thread = threading.Thread(target=self._run, name='tracker-cleanup', daemon=True)
                 self.thread.start()
         self.queue.put(tracker)
 
@@ -41,7 +41,7 @@ class _TrackerReaper:
                     return
                 tracker.close()
             except Exception:
-                logging.getLogger(__name__).exception('KCF context cleanup failed')
+                logging.getLogger(__name__).exception('Tracker context cleanup failed')
             finally:
                 self.queue.task_done()
 
@@ -132,7 +132,7 @@ class _Tracks:
 
 
 class AsyncProposals:
-    """Keep live KCF running while a detector generation is prepared.
+    """Keep live tracking running while a detector generation is prepared.
 
     Associate generations only after both reach the same live frame. Matched
     tracks switch to the candidate; unmatched visible tracks keep their original
@@ -140,8 +140,7 @@ class AsyncProposals:
     context for the configured grace in seconds. Replay uses the
     newest admitted image, without frame history.
     """
-    def __init__(self, wake=None, width=640, height=384, detect_threshold=0.5,
-                 containment_threshold=0.0, factory=None,
+    def __init__(self, *, factory, backend, wake=None, containment_threshold=0.0,
                  max_missed_seconds=1.0, defer_recognition=False, model_timings=None):
         if not 0 <= containment_threshold <= 1:
             raise ValueError('containment_threshold must be in [0, 1]')
@@ -152,7 +151,8 @@ class AsyncProposals:
         self.geometry_ready = threading.Event()
         self.recognized = None
         self.recognition_error = None
-        self.factory = factory or (lambda: KCF(width, height, detect_threshold))
+        self.backend = backend
+        self.factory = factory
         self.wake = wake or (lambda: None)
         self.containment_threshold = containment_threshold
         self.lock = threading.Lock()
@@ -185,7 +185,7 @@ class AsyncProposals:
 
     def scheduler_metrics(self):
         with self.lock:
-            return dict(self.last_replay, backend='kcf', busy=self.busy,
+            return dict(self.last_replay, backend=self.backend, busy=self.busy,
                         initializing=self.active is None, handoff=dict(self.last_handoff),
                         recognition_error=self.recognition_error,
                         **self.last_tracking)
@@ -365,12 +365,12 @@ class AsyncProposals:
         lost = False
         if self.active is not None:
             if self.model_timings is not None and changed and self.active.contexts:
-                with self.model_timings.measure("kcf", frame_key):
+                with self.model_timings.measure(self.backend, frame_key):
                     self.active.update(pixels, serial, now)
             else:
                 self.active.update(pixels, serial, now)
             self.identities.forget(self.active.expired)
-            result = self.active.proposals, 'kcf'
+            result = self.active.proposals, self.backend
             lost = bool(self.active.newly_lost)
 
         if ready is not None:
@@ -444,7 +444,7 @@ class AsyncProposals:
                 self.thread = threading.Thread(
                     target=self._job,
                     args=(version, serial, self.latest[1], lease, detect, recognize, frame_key),
-                    name='sam3-kcf-replay', daemon=True)
+                    name=f'sam3-{self.backend}-replay', daemon=True)
                 self.thread.start()
             initial = self.thread if wait_for_initial_result and self.active is None and self.busy else None
         if initial is not None:

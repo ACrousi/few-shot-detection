@@ -10,8 +10,8 @@ import pytest
 from PIL import Image
 
 from dinov3_cases.api.routes import create_app
-from dinov3_cases.platforms.nvidia.patches import reference_grid_image
-from dinov3_cases.runtime import INPUT_SIZE
+from dinov3_cases.recognition.reference_grid import reference_grid_image
+from dinov3_cases.platforms.nvidia.artifacts import INPUT_SIZE
 
 
 @pytest.mark.parametrize("stride", [16, 32])

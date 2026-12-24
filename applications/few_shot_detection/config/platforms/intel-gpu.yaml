@@ -1,0 +1,16 @@
+# EfficientSAM3 INT8 PTQ: encoders use f32 hint, decoder uses CPU; DINOv3 uses execution precision.
+platform: intel
+pipeline: dinov3_cases.platforms.intel.pipeline
+models:
+  efficient_sam3:
+    directory: ../../artifacts/intel/efficient-sam3
+  dinov3:
+    model_id: facebook/dinov3-vits16-pretrain-lvd1689m
+    precision: fp16
+    # input_size: auto  # Override the deployment default with the HF processor size.
+  nanotrack:
+    directory: ../../artifacts/intel/nanotrack
+execution:
+  device: GPU
+  precision: f16
+  cache_dir: ../../artifacts/intel/cache

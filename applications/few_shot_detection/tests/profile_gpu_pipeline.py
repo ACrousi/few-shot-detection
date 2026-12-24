@@ -69,14 +69,16 @@ def main():
         import torch
         from PIL import Image
         from dinov3_cases.platforms.nvidia.encoder import Encoder
-        from dinov3_cases.platforms.nvidia.gallery_matching import encode_object
+        from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+        from dinov3_cases.recognition.gallery_matching import encode_object
         from dinov3_cases.platforms.nvidia.artifacts import DINO_ENGINE_SINGLE, DINO_ENGINE_BATCH
         from dinov3_cases.platforms.nvidia.sam3 import prepare_sam3_pixels, prepare_sam3_tensor
+        ops = TorchFeatureOps()
         image=Image.fromarray(rgb);selected=boxes[:4]
         for mode,path in [('single',DINO_ENGINE_SINGLE),('batch',DINO_ENGINE_BATCH)]:
             encoder=Encoder(path)
             def measure():
-                output=([encode_object(encoder,image.crop(b),384,16) for b in selected] if mode=='single'
+                output=([encode_object(encoder,image.crop(b),encoder.size,encoder.stride,ops=ops) for b in selected] if mode=='single'
                         else encoder.encode_regions(image,selected));torch.cuda.synchronize();return output
             rows=measure();stages['dino_'+mode]=median_ms(measure,5)
             if mode=='single':reference=[r[2].cpu() for r in rows]

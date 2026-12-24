@@ -1,17 +1,30 @@
 """Portable numeric tools and platform-owned selection/lifecycle."""
-from pathlib import Path
 import subprocess,sys
 from types import SimpleNamespace
 import numpy as np
 import pytest
 from PIL import Image
-from dinov3_cases.platforms import load_pipeline
+from dinov3_cases.platforms import LivePipeline, load_pipeline
 from dinov3_cases.platforms.nvidia.cpu_roi import prepare_rois, normalize
 from dinov3_cases.platforms.nvidia.preprocessing import prepare_cat2real_image
 from dinov3_cases.runtime import PROJECT
 
-@pytest.mark.parametrize('platform',['intel','qualcomm'])
-def test_unsupported_platform_rejected_before_vendor_imports(platform):
+@pytest.mark.parametrize('profile,tracker', [
+    ('intel', 'nanotrack'), ('intel-gpu', 'nanotrack'), ('nvidia', 'kcf'),
+])
+def test_live_tracker_selection(profile, tracker):
+    with load_pipeline(f'config/platforms/{profile}.yaml') as pipeline:
+        assert isinstance(pipeline, LivePipeline)
+        assert pipeline.status()['tracker_backend'] == pipeline.tracker_backend == tracker
+        assert callable(pipeline.tracker_factory)
+        if tracker == 'kcf':
+            from dinov3_cases.tracking.kcf import KCF
+            tracker_context = pipeline.tracker_factory(pipeline.tracker_defaults.__getitem__)()
+            assert isinstance(tracker_context, KCF)
+            tracker_context.close()
+
+
+def test_unsupported_platform_rejected_before_vendor_imports():
     code="""
 import sys
 from dinov3_cases.platforms import load_pipeline
@@ -23,7 +36,7 @@ else:
     raise AssertionError('unsupported platform accepted')
 assert not any(name in sys.modules for name in ('torch','tensorrt','rclpy'))
 """
-    subprocess.run([sys.executable,'-c',code,str(PROJECT/'config/platforms'/f'{platform}.yaml')],check=True)
+    subprocess.run([sys.executable,'-c',code,str(PROJECT/'config/platforms/qualcomm.yaml')],check=True)
 
 @pytest.mark.parametrize('shape', [(20,35), (35,20), (1,80), (80,1)])
 def test_cpu_roi_matches_reference(shape):
@@ -59,6 +72,8 @@ def test_runtime_has_no_vendor_defaults():
     import dinov3_cases.runtime as runtime
     assert not hasattr(runtime,'DINO_ENGINE')
     assert not hasattr(runtime,'GROUNDING_ENGINE')
+    assert not hasattr(runtime, 'INPUT_SIZE')
+    assert not hasattr(runtime, 'MODEL_ID')
 
 def test_partial_model_load_failure_cleans_encoder(monkeypatch):
     from unittest.mock import Mock
@@ -80,3 +95,34 @@ def test_platform_owns_validation(tmp_path,section,key,value):
     data[section][key]=value
     cfg=tmp_path/'nvidia.yaml';cfg.write_text(yaml.safe_dump(data))
     with pytest.raises(ValueError): load_pipeline(cfg)
+
+
+def test_shared_modules_do_not_import_platform_implementations():
+    import ast
+    root = PROJECT / "src/dinov3_cases/dinov3_cases"
+    for path in root.rglob("*.py"):
+        if "platforms" in path.relative_to(root).parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                modules = [f"{node.module}.{name.name}" for name in node.names]
+            elif isinstance(node, ast.Import):
+                modules = [name.name for name in node.names]
+            else:
+                continue
+            for module in modules:
+                parts = module.split(".")
+                assert not {"intel", "nvidia"}.intersection(parts), (path, module)
+                assert parts[0] not in {"torch", "openvino", "tensorrt", "torch_tensorrt"}, (path, module)
+
+
+@pytest.mark.parametrize("platform", ["intel", "nvidia"])
+def test_deployment_defaults_match_selected_platform(monkeypatch, platform):
+    from dinov3_cases.platforms import deployment_configs, DEFAULT_PLATFORM_CONFIG
+    from few_shot_detection.standalone import read_settings
+    monkeypatch.setenv("APP_PLATFORM", platform)
+    native, override = deployment_configs()
+    profile = override or DEFAULT_PLATFORM_CONFIG
+    assert read_settings(native)["platform_config"] == PROJECT / profile
+    with load_pipeline(profile) as pipeline:
+        assert pipeline.status()["platform"] == platform

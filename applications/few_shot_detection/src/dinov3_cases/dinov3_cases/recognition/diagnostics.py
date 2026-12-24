@@ -7,11 +7,13 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
 
-def object_debug_views(roi, prepared, features, reference_patches, max_side, stride, roi_size=None):
+from .feature_ops import FeatureOps
+
+
+def object_debug_views(roi, prepared, features, reference_patches, max_side, stride, roi_size=None, *, ops: FeatureOps):
     """Use the existing forward's patch tokens; remove input padding before ROI mapping."""
-    from dinov3_cases.platforms.nvidia.patches import compute_similarity_maps, reference_grid_image
+    from .reference_grid import reference_grid_image
 
     gh, gw = prepared.height // stride, prepared.width // stride
     roi_size = roi.size if roi_size is None else roi_size
@@ -36,9 +38,7 @@ def object_debug_views(roi, prepared, features, reference_patches, max_side, str
     )
     if reference_patches is None:
         return views, metadata
-    scores = (
-        compute_similarity_maps(features.reshape(1, gh, gw, -1), reference_patches)[0].cpu().numpy()
-    )
+    scores = ops.similarity_maps(features.reshape(1, gh, gw, -1), reference_patches)[0]
     if not np.isfinite(scores).all():
         raise ValueError("Non-finite object patch similarities.")
 
@@ -74,7 +74,7 @@ def build_object_diagnostic(
         bank = (
             reference_bank
             if reference_bank is not None
-            else torch.cat(
+            else gallery.ops.concatenate(
                 [
                     patches
                     for label, patches in zip(gallery.labels, gallery.patch_banks)
@@ -90,6 +90,7 @@ def build_object_diagnostic(
         max_side,
         stride,
         context["roi_size"],
+        ops=gallery.ops,
     )
     reference = None
     dino_score = lab_score = None
@@ -146,7 +147,7 @@ class ObjectVisualizationSnapshot:
         with self.lock:
             if reference_case not in self.cache:
                 bank = (
-                    torch.cat(
+                    self.gallery.ops.concatenate(
                         [
                             patches
                             for label, patches in zip(self.gallery.labels, self.gallery.patch_banks)
@@ -168,5 +169,3 @@ class ObjectVisualizationSnapshot:
                     self.cache.pop(next(key for key in self.cache if key))
             self.cache.move_to_end(reference_case)
             return self.cache[reference_case]
-
-

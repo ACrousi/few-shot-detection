@@ -25,7 +25,7 @@
 <div class="live-status">
 <p id="camera-status">Waiting for camera…</p>
 <p id="status">Connecting…</p>
-<p id="model-timings" aria-live="off" title="Wall time: KCF live tracker update; DINOv3 gallery refresh, batch recognition and diagnostics; SAM3 worker detection. Stages run asynchronously.">KCF — · DINOv3 — · SAM3 —</p>
+<p id="model-timings" aria-live="off" title="Wall time: Live tracker update; DINOv3 gallery refresh, batch recognition and diagnostics; SAM3 worker detection. Stages run asynchronously.">Tracking — · DINOv3 — · SAM3 —</p>
 </div>
 <p id="error" role="alert"></p>
 <div class="panel-heading"><h3>Recognition results</h3></div>
@@ -34,7 +34,7 @@
 <summary>Scores and bounding boxes</summary>
 <p id="bbox-help" role="status">{% if bbox_mode == '3d' %}Showing projected 3D bounding box wireframes. Valid synchronized depth is required.{% else %}Showing original 2D bounding boxes.{% endif %}</p>
 <p>det: last SAM3 detection score. DINO: reference similarity, not recognition probability. Eligible references pass the DINO threshold; the highest Lab similarity determines the product. No eligible reference means unknown.</p>
-<p>Confirmed tracks have SAM3 support; coasting tracks use KCF between detections. SAM3 refreshes matched tracks; unmatched objects remain while KCF tracking is valid.</p>
+<p>Confirmed tracks have SAM3 support; coasting tracks use the platform tracker between detections. SAM3 refreshes matched tracks; unmatched objects remain while tracking is valid.</p>
 </details>
 </section>
 <section id="grounding-section" class="settings-panel" aria-labelledby="settings-title">
@@ -43,7 +43,7 @@
 <label>Text prompt<input id="prompt" name="prompt" required maxlength="1000" aria-describedby="prompt-help" placeholder="medicine bottle, medicine box"></label>
 <small id="prompt-help">1–4 class names, separated by commas.</small>
 <label>SAM3 detection interval (seconds)<input name="detection_interval" type="number" min="0" step="any" required aria-describedby="interval-help"></label>
-<small id="interval-help">0 = detect whenever idle on a new frame. KCF stays enabled at every interval; one background job runs at a time.</small>
+<small id="interval-help">0 = detect whenever idle on a new frame. Tracking stays enabled at every interval; one background job runs at a time.</small>
 <div class="thresholds">
 <label>Detection threshold<input name="box_threshold" type="number" min="0" max="1" step="0.01" required></label>
 <label>DINO threshold<input name="recognition_threshold" type="number" min="0" max="1" step="0.01" required></label>
@@ -92,7 +92,7 @@
 <button id="select" class="secondary" type="button">View gallery</button>
 </div>
 <p id="reference-status" role="status">Select a case to view its reference images.</p>
-<details class="help"><summary>Patch grid</summary><p>Yellow lines show the model input patches. Images fit within {{ input_size }} pixels and are edge-padded on the right and bottom to {{ input_size }}×{{ input_size }}. Selecting a case changes only the reference preview.</p></details>
+<details class="help"><summary>Patch grid</summary><p>Yellow lines show the model input patches. The preview shows the {{ input_size }}×{{ input_size }} image used by the selected model. Selecting a case changes only the reference preview.</p></details>
 <div id="reference-gallery" class="reference-gallery"></div>
 </div>
 </details>
@@ -119,7 +119,7 @@
 </div>
 <p id="object-help"></p>
 <details class="help"><summary>Reading diagnostics</summary>
-<p>Images show the latest recognition snapshot while KCF updates live boxes. Automatic mode uses each object's best reference. Selecting a label compares all images under that label; the highest Lab reference supplies the comparison DINO score.</p>
+<p>Images show the latest recognition snapshot while tracking updates live boxes. Automatic mode uses each object's best reference. Selecting a label compares all images under that label; the highest Lab reference supplies the comparison DINO score.</p>
 <p>Local patch similarity differs from overall recognition similarity. Cards show DINO and Lab scores separately. Blue boxes mark the resized ROI; surrounding pixels are padding.</p>
 </details>
 <p id="object-status" role="status">Waiting for object detections…</p>

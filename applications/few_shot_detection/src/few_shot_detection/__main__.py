@@ -4,17 +4,21 @@ from pathlib import Path
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Native SAM3 + Cat2Real few-shot detection (no ROS required)")
+    parser = argparse.ArgumentParser(description="Single-image few-shot detection (no ROS required)")
     parser.add_argument("--config", type=Path)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--prompt", help="Override the configured SAM3 prompt")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    from dinov3_cases.runtime import PROJECT
+    from dinov3_cases.platforms import deployment_configs
     from few_shot_detection.standalone import open_pipeline, read_settings
     from dinov3_cases.recognition.settings import validate_settings
     from PIL import Image, ImageOps
-    settings = read_settings(args.config or PROJECT / "config/native.yaml")
+    try:
+        default, _ = deployment_configs()
+    except ValueError as error:
+        parser.error(str(error))
+    settings = read_settings(args.config or default)
     if args.prompt is not None:
         settings["prompt"] = validate_settings(args.prompt, settings["box_threshold"], settings["recognition_threshold"], 0)
     with Image.open(args.image) as source:

@@ -1,12 +1,10 @@
-"""Load the official Torch-TensorRT Cat2Real artifact."""
-import json
+"""Load the official Torch-TensorRT DINOv3 artifact."""
 from pathlib import Path
 import threading
 from types import SimpleNamespace
 
 import torch
-from dinov3_cases.runtime import MODEL_ID
-from dinov3_cases.platforms.nvidia.artifacts import DINO_ENGINE
+from .artifacts import DINO_ENGINE, MODEL_ID, read_dino_metadata
 
 
 def validate_shape(shape, minimum, maximum):
@@ -17,31 +15,30 @@ def validate_shape(shape, minimum, maximum):
 
 
 class TRTBackbone:
-    def __init__(self, engine_path=DINO_ENGINE, model_id=MODEL_ID):
-        if model_id != MODEL_ID:
-            raise ValueError(f'Unsupported TRT model_id={model_id!r}; expected {MODEL_ID}.')
+    def __init__(self, engine_path=DINO_ENGINE, model_id=None, *, options=None):
         path = Path(engine_path).expanduser().resolve()
+        if model_id is not None and (not isinstance(model_id, str) or '/' not in model_id):
+            raise ValueError('Expected a Hugging Face model_id')
         if not path.is_file():
-            raise FileNotFoundError(f'TRT engine not found: {path}; run build_models.py --target cat2real.')
-        info = json.loads(path.with_suffix('.json').read_text())
-        if info['model_id'] != model_id or info['hidden_size'] != 1024 or info['input_shape'] != [1, 3, 384, 384]:
-            raise ValueError('Cat2Real Torch-TensorRT metadata mismatch.')
-        if info['dtype'] != 'fp32':
-            raise ValueError('Cat2Real requires FP32: FP16 produced non-finite outputs on Thor.')
+            raise FileNotFoundError(f'TRT engine not found: {path}. Run build_models.py --target dinov3.')
+        info = read_dino_metadata(path, options)
+        if model_id and info['model_id'] != model_id:
+            raise ValueError('DINOv3 model ID mismatch')
+        self.metadata = info
+        size = info['input_shape'][-1]
         if not torch.cuda.is_available():
             raise RuntimeError('TensorRT requires a CUDA GPU; no CPU fallback is performed.')
         import torch_tensorrt  # Registers official serialized TensorRT operators.
 
         self.device = torch.device('cuda', torch.cuda.current_device())
-        self.config = SimpleNamespace(model_type='dinov3_vit', patch_size=16,
-                                      num_register_tokens=4, hidden_size=1024)
+        self.config = SimpleNamespace(model_type='dinov3_vit', patch_size=info['patch_size'],
+                                      num_register_tokens=info['num_register_tokens'], hidden_size=info['hidden_size'])
+        self.tokens = 1 + self.config.num_register_tokens + (size // self.config.patch_size) ** 2
         self.lock = threading.Lock()
         self.scripted = torch.jit.load(str(path), map_location=self.device).eval()
         self.minimum = tuple(info.get('min_shape', info['input_shape']))
         self.maximum = tuple(info.get('max_shape', info['input_shape']))
-        if self.minimum != (1,3,384,384) or self.maximum[1:] != (3,384,384) or not 1 <= self.maximum[0] <= 8:
-            raise ValueError('Unsupported Cat2Real batch profile')
-        self.description = f'Official Torch-TensorRT Cat2Real ViT-L/16 FP32 (384×384, batch≤{self.maximum[0]})'
+        self.description = f"{info['model_id']} TensorRT FP32 ({size}×{size}, batch≤{self.maximum[0]})"
 
     @torch.inference_mode()
     def __call__(self, pixel_values):
@@ -50,8 +47,8 @@ class TRTBackbone:
             raise ValueError(f'TRT input must be on {self.device}, got {pixel_values.device}.')
         with self.lock, torch.cuda.device(self.device):
             y = self.scripted(pixel_values.float().contiguous())
-            if tuple(y.shape) != (pixel_values.shape[0], 581, 1024):
-                raise RuntimeError(f'Unexpected Cat2Real output shape: {tuple(y.shape)}')
+            if tuple(y.shape) != (pixel_values.shape[0], self.tokens, self.config.hidden_size):
+                raise RuntimeError(f'Unexpected DINOv3 output shape: {tuple(y.shape)}')
             if not torch.isfinite(y).all():
-                raise RuntimeError('Non-finite Cat2Real features')
+                raise RuntimeError('Non-finite DINOv3 features')
             return SimpleNamespace(last_hidden_state=y, pooler_output=y[:, 0])

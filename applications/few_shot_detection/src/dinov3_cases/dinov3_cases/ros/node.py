@@ -19,13 +19,14 @@ from std_msgs.msg import Header, String
 from werkzeug.serving import make_server
 
 from dinov3_cases.timing import ResultRate, ModelTimings
-from dinov3_cases.platforms import load_pipeline
+from dinov3_cases.platforms import LivePipeline, load_pipeline
 from dinov3_cases.frame_pool import SharedFramePool
 from dinov3_cases.tracking.identities import BBoxSmoother
 from dinov3_cases.config import SECONDS_PARAMETERS, default_parameters, validate_parameters
 from dinov3_cases.geometry.async_bbox3d import AsyncBBox3D
+from dinov3_cases.geometry.depth_bbox import ProjectionRayCache
+from dinov3_cases.geometry.cloud_filter import CloudFilter
 from vision_msgs.msg import Detection2DArray, Detection3DArray
-from isaac_ros_apriltag_interfaces.msg import AprilTagDetectionArray
 from dinov3_cases.ros.depth import estimate_bboxes3d
 from dinov3_cases.ros.messages import apriltag_message
 from dinov3_cases.geometry.depth_sync import matched_inputs
@@ -59,13 +60,25 @@ class FewShotDetectionNode(Node):
         self.param = lambda k: self.get_parameter(k).value
         self.sam3_roi = validate_roi(*(self.param("sam3_roi_" + key)
                                      for key in ("width", "height", "center_x", "center_y")))
-        self.grounding_settings = validate_parameters(self.param)
         self.platform_pipeline = load_pipeline(self.param("platform_config"))
+        if not isinstance(self.platform_pipeline, LivePipeline):
+            raise ValueError("The selected pipeline does not support live inference")
+        for name, value in self.platform_pipeline.tracker_defaults.items():
+            self.declare_parameter(name, value)
+        self.grounding_settings = validate_parameters(self.param)
+        self.platform_pipeline.validate_tracker(self.param)
         self.bbox_visualization_mode = self.param("bbox_visualization_mode")
         # Set the global OpenCV pool before starting inference/render workers.
         opencv_threads = self.param("opencv_num_threads")
         if opencv_threads > 0:
             cv2.setNumThreads(opencv_threads)
+        self.depth_ray_cache = ProjectionRayCache()
+        self.cloud_filter = CloudFilter(
+            min_coverage=self.param("bbox3d_min_cloud_coverage"),
+            min_coverage_ratio=self.param("bbox3d_min_coverage_ratio"),
+            max_depth_jump=self.param("bbox3d_max_depth_jump"),
+            confirmations=self.param("bbox3d_depth_confirmations"),
+        )
         self.bbox_smoother = BBoxSmoother(self.param("bbox_smoothing_seconds"))
         self.gallery_dir = Path(self.param("cases_dir")).expanduser().resolve()
         self.gallery_dir.mkdir(parents=True, exist_ok=True)
@@ -75,7 +88,7 @@ class FewShotDetectionNode(Node):
         self.depth_frames = deque(maxlen=30)
         self.depth_infos = deque(maxlen=8)
         self.performance = {}
-        self.model_timings = ModelTimings()
+        self.model_timings = ModelTimings(tracker=self.platform_pipeline.tracker_backend)
         self.sam3_event_stream = str(time.time_ns())
         self.sam3_event_sequence = 0
         self.sam3_events = deque(maxlen=101)
@@ -116,9 +129,15 @@ class FewShotDetectionNode(Node):
         self.bbox3d_pub = self.create_publisher(
             Detection3DArray, "/medicine_recognition/detections_3d", 10
         )
-        self.tag_pub = self.create_publisher(
-            AprilTagDetectionArray, self.param("tag_topic"), 10
-        )
+        self.tag_pub = None
+        try:
+            from isaac_ros_apriltag_interfaces.msg import AprilTagDetectionArray
+        except ModuleNotFoundError as error:
+            if error.name not in ('isaac_ros_apriltag_interfaces', 'isaac_ros_apriltag_interfaces.msg'):
+                raise
+            self.get_logger().info('Isaac AprilTag messages unavailable; standard 2D/3D ROS outputs remain enabled.')
+        else:
+            self.tag_pub = self.create_publisher(AprilTagDetectionArray, self.param('tag_topic'), 10)
         self.annotated_image_pub = self.create_publisher(
             ImageMsg, self.param("annotated_image_topic"),
             QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1,
@@ -161,7 +180,6 @@ class FewShotDetectionNode(Node):
         self.publisher_worker.start()
         self.renderer_worker = threading.Thread(target=self.run_rendering, daemon=True)
         self.renderer_worker.start()
-        self.platform_pipeline.configure_geometry(self.param)
         self.bbox3d_worker = AsyncBBox3D(
             self.estimate_bboxes3d,
             max_age=self.param("bbox3d_max_age"),
@@ -224,7 +242,8 @@ class FewShotDetectionNode(Node):
             )
 
     def estimate_bboxes3d(self, detections, inputs):
-        estimate_bboxes3d(self.bridge, self.param, self.platform_pipeline, detections, inputs)
+        estimate_bboxes3d(self.bridge, self.param, detections, inputs,
+                          ray_cache=self.depth_ray_cache, cloud_filter=self.cloud_filter)
 
     def worker_ticks(self):
         """Wake on input and periodically recheck non-image changes."""
@@ -304,7 +323,7 @@ class FewShotDetectionNode(Node):
                 if self.bbox3d_pub.get_subscription_count():
                     topic_count += 1
                     self.bbox3d_pub.publish(bboxes3d_message(detections, header))
-                if self.tag_pub.get_subscription_count():
+                if self.tag_pub is not None and self.tag_pub.get_subscription_count():
                     topic_count += 1
                     self.tag_pub.publish(apriltag_message(detections, header))
                 published_at = time.monotonic()
@@ -492,10 +511,7 @@ class FewShotDetectionNode(Node):
         self.object_debug_history = deque(maxlen=3)
 
     def run_grounded_worker(self):
-        pipeline = getattr(self, "platform_pipeline", None)
-        if pipeline is None:
-            pipeline = self.platform_pipeline = load_pipeline(self.param("platform_config"))
-        pipeline.run_live(self)
+        self.platform_pipeline.run_live(self)
 
 
 def main(args=None):

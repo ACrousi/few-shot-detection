@@ -12,7 +12,7 @@ from PIL import Image
 import rclpy
 
 from dinov3_cases.ros.node import FewShotDetectionNode
-from dinov3_cases.platforms.nvidia.live_inference import recognize_objects
+from dinov3_cases.recognition.gallery_matching import recognize_objects
 from dinov3_cases.runtime import ARTIFACTS
 
 
@@ -27,7 +27,7 @@ def main():
         assert dino_release.wait(30), 'Stalled DINO was never released'
         return real_recognize(*args, **kwargs)
 
-    patcher = patch('dinov3_cases.platforms.nvidia.live_inference.recognize_objects', gated_recognize)
+    patcher = patch('dinov3_cases.ros.live_inference.recognize_objects', gated_recognize)
     patcher.start()
     with tempfile.TemporaryDirectory() as directory:
         folder = Path(directory) / 'sample'

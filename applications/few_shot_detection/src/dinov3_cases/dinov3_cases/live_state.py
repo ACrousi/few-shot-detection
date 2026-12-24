@@ -7,7 +7,6 @@ Validate changes before committing them. Decode uploaded images before taking th
 
 
 from dinov3_cases.recognition.settings import validate_settings
-from dinov3_cases.tracking.kcf import check_kcf
 
 
 class InferenceUnavailable(RuntimeError):
@@ -26,7 +25,6 @@ def invalidate_results(node):
 def set_grounding_settings(node, changes):
     settings = {**node.grounding_settings, **changes}
     settings["prompt"] = validate_settings(**settings)
-    check_kcf()
     detector = getattr(node, "grounding_detector", None)
     if detector is None and "prompt" in changes:
         raise InferenceUnavailable("SAM3 is loading. Please try again once it is ready.")

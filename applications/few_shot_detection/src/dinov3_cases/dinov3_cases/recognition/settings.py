@@ -1,7 +1,7 @@
 """Application input validation and original-image proposal geometry."""
 import math
 import numpy as np
-from dinov3_cases.tracking.kcf import validate_detection_interval
+from dinov3_cases.tracking import validate_detection_interval
 
 DEFAULT_PROMPT = "medicine bottle, medicine box."
 

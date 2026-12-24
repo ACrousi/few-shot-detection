@@ -1,4 +1,4 @@
-"""Geometric history matching and moving averages for SAM3/KCF boxes."""
+"""Geometric history matching and moving averages for detected and tracked boxes."""
 
 from collections import deque
 import math

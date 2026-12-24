@@ -86,3 +86,26 @@ def test_invalid_upload_batch_does_not_publish_partial_gallery(service):
     assert not (node.gallery_dir / "medicine").exists()
     assert node.generation == 0 and node.selected_class == ""
     node.image_stream.reset.assert_not_called()
+
+
+@pytest.mark.parametrize("profile, size, tracker, model, detector", [
+    ("intel", 512, "nanotrack", "facebook/dinov3-vits16-pretrain-lvd1689m",
+     "rajeshgangireddy/EfficientSAM3_OpenVINO"),
+    ("nvidia", 384, "kcf", "zhanganyi88/Cat2Real-DINOv3-384", "facebook/sam3"),
+])
+def test_web_reports_selected_models(service, profile, size, tracker, model, detector):
+    from dinov3_cases.platforms import load_pipeline
+    from dinov3_cases.timing import ModelTimings
+    client, node = service
+    node.platform_pipeline = load_pipeline(f"config/platforms/{profile}.yaml")
+    node.status, node.performance = "loading", {}
+    node.camera_received_at = node.video_error = node.backend_description = None
+    node.param = lambda key: "/camera"
+    node.model_timings = ModelTimings(tracker=node.platform_pipeline.tracker_backend)
+    status = client.get("/api/status").get_json()
+    assert status["model_id"] == model
+    assert status["grounding_model_id"] == detector
+    assert status["tracker_backend"] == tracker
+    assert f"{tracker}_ms" in status["model_timings"]
+    assert status["object_max_side"] == size
+    assert f"{size}×{size}" in client.get("/").get_data(as_text=True)

@@ -43,7 +43,7 @@
 不再屬於保留需求。原有深度／追蹤／分類／診斷測試仍保留。
 
 GPU ROI 使用 PyTorch CUDA 算子；舊 CUDA RANSAC、ctypes 包裝及 native 建置入口已移除。
-完整準備使用 `setup_all.sh`，追蹤依賴由 Python 環境提供。
+完整準備使用 工作區根目錄的 `./setup.sh nvidia`，追蹤依賴由 Python 環境提供。
 Python 安裝直接使用 `requirements.txt`，
 開發測試額外使用 `requirements-dev.txt`，不再經過空的 build requirements 包裝。
 

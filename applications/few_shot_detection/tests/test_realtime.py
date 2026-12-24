@@ -15,7 +15,7 @@ def test_model_timings_topic_contains_only_latest_milliseconds():
     import json
     from dinov3_cases.timing import ModelTimings
 
-    timings = ModelTimings()
+    timings = ModelTimings(tracker='kcf')
     with timings.measure('sam3', (3, 27)) as result:
         result['duration_ms'] = 145.6
     node = SimpleNamespace(model_timings=timings, model_timings_pub=Mock())

@@ -1,21 +1,32 @@
 """Complete NVIDIA pipeline. No shared backend, tensor schema or stage factory."""
 from pathlib import Path
+import copy
 import math
 import sys
 from robotic_inference.configuration import read_yaml
 
+from .artifacts import GROUNDING_MODEL_ID
+from ..dinov3 import settings
+
 
 class Pipeline:
+    tracker_backend = 'kcf'
+    tracker_defaults = dict(tracker_width=640, tracker_height=384, kcf_detect_threshold=0.5)
+
     def __init__(self, config_path, *, config=None):
         self.config_path = Path(config_path).resolve()
-        self.config = read_yaml(self.config_path) if config is None else config
+        self.config = copy.deepcopy(read_yaml(self.config_path) if config is None else config)
         p = self.config
         if set(p) != {'platform', 'pipeline', 'models', 'operations', 'execution'}:
             raise ValueError('NVIDIA config requires platform, pipeline, models, operations, execution')
         if p['platform'] != 'nvidia' or p['pipeline'] != 'dinov3_cases.platforms.nvidia.pipeline':
             raise ValueError('Incorrect NVIDIA pipeline selection')
-        if not isinstance(p['models'], dict) or set(p['models']) != {'sam3', 'cat2real'}:
-            raise ValueError('NVIDIA models must contain sam3 and cat2real')
+        models = p['models']
+        if not isinstance(models, dict) or set(models) not in ({'sam3', 'dinov3'}, {'sam3', 'cat2real'}):
+            raise ValueError('NVIDIA models must contain sam3 and dinov3')
+        self.dino = settings('nvidia', self.config_path, models=models)
+        models.pop('cat2real', None)
+        models['dinov3'] = {'artifact': str(self.dino.artifact)}
         for name, model in p['models'].items():
             if not isinstance(model, dict) or set(model) != {'artifact'} or not isinstance(model['artifact'], str) or not model['artifact']:
                 raise ValueError(f'{name} requires an artifact path')
@@ -46,8 +57,9 @@ class Pipeline:
             return
         try:
             from .encoder import Encoder
-            from .gallery_matching import ObjectGallery
-            self.encoder=Encoder(self.config['models']['cat2real']['artifact'],roi_backend=self.config['operations']['roi'])
+            from dinov3_cases.recognition.gallery_matching import ObjectGallery
+            from .feature_ops import TorchFeatureOps
+            self.encoder=Encoder(self.dino.artifact, options=self.dino, roi_backend=self.config['operations']['roi'])
             e=self.config['execution']
             if e['sam3']=='subprocess':
                 from .sam3_worker import SharedMemoryGroundingDetector
@@ -56,63 +68,70 @@ class Pipeline:
             else:
                 from .sam3 import Sam3Detector
                 self.detector=Sam3Detector(self.config['models']['sam3']['artifact'],self.encoder.device)
-            self.gallery=ObjectGallery()
+            self.gallery = ObjectGallery(TorchFeatureOps())
         except BaseException:
             self.close()
             raise
 
-    def configure_geometry(self, param):
-        from dinov3_cases.geometry.depth_bbox import ProjectionRayCache
-        from dinov3_cases.geometry.cloud_filter import CloudFilter
-        self.depth_ray_cache=ProjectionRayCache()
-        self.cloud_filter=CloudFilter(min_coverage=param('bbox3d_min_cloud_coverage'),
-            min_coverage_ratio=param('bbox3d_min_coverage_ratio'),max_depth_jump=param('bbox3d_max_depth_jump'),
-            confirmations=param('bbox3d_depth_confirmations'))
+    def validate_tracker(self, param):
+        from dinov3_cases.tracking.kcf import check_kcf, validate_tracker_settings
+        check_kcf()
+        validate_tracker_settings(param('tracker_width'), param('tracker_height'),
+                                  param('kcf_detect_threshold'))
+
+    def tracker_factory(self, param):
+        if self.closed:
+            raise RuntimeError('Pipeline is closed')
+        from functools import partial
+        from dinov3_cases.tracking.kcf import KCF
+        return partial(KCF, param('tracker_width'), param('tracker_height'),
+                       param('kcf_detect_threshold'))
 
     def run_live(self, node):
         if self.config['execution']['sam3'] != 'subprocess':
             raise ValueError('NVIDIA live frame leases currently require subprocess transport')
-        from .live_inference import run_live_inference
+        from dinov3_cases.ros.live_inference import run_live_inference
         run_live_inference(node, self)
 
-    def configure(self,settings):
-        self.settings=dict(settings)
+    def configure(self, settings):
+        self.settings = dict(settings)
         return self
 
-    def infer(self,image):
-        self.load_models()
+    def infer(self, image):
+        if self.closed:
+            raise RuntimeError('Pipeline is closed')
         if self.settings is None:
             raise RuntimeError('Configure application settings before inference')
-        from .gallery_matching import recognize_objects
-        from dinov3_cases.runtime import INPUT_SIZE
-        image=image.convert('RGB')
-        if image.width*image.height>25_000_000:
+        if image.width * image.height > 25_000_000:
             raise ValueError('Input exceeds 25 megapixels')
-        s=self.settings
-        self.gallery.refresh(s['gallery'],self.encoder,INPUT_SIZE,16)
-        proposals=self.detector.detect(image,s['prompt'],s['box_threshold'],s['max_detections'])
-        return recognize_objects(image,proposals,self.encoder,self.gallery,INPUT_SIZE,16,s['recognition_threshold'])
+        self.load_models()
+        from dinov3_cases.recognition.gallery_matching import recognize_image
+        return recognize_image(image, self.settings, self.detector, self.encoder, self.gallery)
 
-    def validate(self,require_runtime=False):
+    def validate(self, require_runtime=False):
         for name,model in self.config['models'].items():
             p=Path(model['artifact'])
             if not p.is_file() or not p.with_suffix('.json').is_file():
                 raise ValueError(f'{name}: missing model artifact or metadata: {p}')
         if require_runtime:
             self.load_models()
+        else:
+            from .artifacts import read_dino_metadata
+            read_dino_metadata(self.dino.artifact, self.dino)
         return dict(platform='nvidia',artifacts='present',models_loaded=require_runtime,inference_verified=False)
 
-    def reference_preview(self,image,stride=None):
+    def reference_preview(self, image, stride=None):
         from .preprocessing import prepare_cat2real_image
-        from dinov3_cases.runtime import INPUT_SIZE
-        reference=prepare_cat2real_image(image,INPUT_SIZE)
+        reference = prepare_cat2real_image(image, self.dino.display_size)
         if stride is not None:
-            from .patches import reference_grid_image
-            reference=reference_grid_image(reference,stride)
+            from dinov3_cases.recognition.reference_grid import reference_grid_image
+            reference = reference_grid_image(reference, stride)
         return reference
 
     def status(self):
         return dict(platform='nvidia',grounding_backend='trt',inference_backend='trt',
+            tracker_backend=self.tracker_backend, object_max_side=self.dino.display_size, object_square_input=True,
+            model_id=self.dino.model_id, grounding_model_id=GROUNDING_MODEL_ID,
             grounding_execution=self.config['execution']['sam3'],grounding_engine_path=self.config['models']['sam3']['artifact'],
             platform_operations=dict(self.config['operations']))
 

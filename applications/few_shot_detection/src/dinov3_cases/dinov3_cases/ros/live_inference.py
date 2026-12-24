@@ -1,25 +1,26 @@
-"""NVIDIA live pipeline: scheduling, detection, recognition, tracking and result assembly."""
+"""Optional shared live scheduler: scheduling, detection, recognition, tracking and result assembly."""
 import time
 import numpy as np
 from PIL import Image
 from sensor_msgs.msg import Image as ImageMsg
-from dinov3_cases.runtime import INPUT_SIZE
 from dinov3_cases.timing import ResultRate
 from dinov3_cases.tracking.async_tracker import AsyncProposals
 from dinov3_cases.inference.sam3_roi import DEFAULT_ROI, roi_bounds, filter_roi
-from .patches import feature_stride
-from .gallery_matching import recognize_objects
-from .diagnostics import ObjectVisualizationSnapshot
+from dinov3_cases.recognition.gallery_matching import recognize_objects
+from dinov3_cases.recognition.diagnostics import ObjectVisualizationSnapshot
+
 
 def run_live_inference(node, pipeline):
     try:
         pipeline.load_models()
+        tracker_factory = pipeline.tracker_factory(node.param)
+        tracker_backend = pipeline.tracker_backend
         encoder = pipeline.encoder
-        stride = feature_stride(encoder.model)
+        stride = encoder.stride
         with node.lock:
             node.reference_stride = stride
             node.backend_description = encoder.description
-            node.status = "Loading official SAM3 model…"
+            node.status = "Loading SAM3 model…"
         node.set_readiness("loading", "Loading SAM3…")
         detector = pipeline.detector
         node.grounding_detector = detector
@@ -45,9 +46,8 @@ def run_live_inference(node, pipeline):
     next_upload_refresh = 0.0
     proposal_tracker = AsyncProposals(
         wake=node.image_changed.set,
-        detect_threshold=node.param("kcf_detect_threshold"),
-        width=node.param("tracker_width"),
-        height=node.param("tracker_height"),
+        factory=tracker_factory,
+        backend=tracker_backend,
         containment_threshold=node.param("grounding_containment_threshold"),
         max_missed_seconds=node.param("tracker_max_missed_seconds"),
         defer_recognition=True,
@@ -58,7 +58,7 @@ def run_live_inference(node, pipeline):
     last_recognition = None
     had_detections = False
     result_rate = ResultRate(window_seconds=3.0)
-    max_side = INPUT_SIZE
+    max_side = encoder.size
     for _ in node.worker_ticks():
         shared_frame = None
         with node.lock:
@@ -116,7 +116,7 @@ def run_live_inference(node, pipeline):
                 min_width=node.param("grounding_min_bbox_width"),
                 min_height=node.param("grounding_min_bbox_height"),
                 min_area=node.param("grounding_min_bbox_area"),
-                # Containment runs once on the final merged KCF tracks.
+                # Containment runs once on the final merged tracker boxes.
                 containment_threshold=0.0,
             )
 
@@ -135,7 +135,7 @@ def run_live_inference(node, pipeline):
 
             def recognize_impl(seed_pixels, proposals, seed_key, settings=settings):
                 # Geometry is published before this background callback finishes.
-                # All gallery GPU work and diagnostics stay off the KCF loop.
+                # All gallery work and diagnostics stay off the tracking loop.
                 started = time.monotonic()
                 gallery.refresh(node.gallery_dir, encoder, max_side, stride)
                 diagnostics = []
@@ -164,7 +164,7 @@ def run_live_inference(node, pipeline):
             with node.readiness_lock:
                 starting = node.readiness["state"] == "warming_up"
             if starting:
-                node.set_readiness("warming_up", "Preparing first SAM3 / KCF / DINOv3 result…")
+                node.set_readiness("warming_up", "Preparing first detection / tracking / recognition result…")
             result = proposal_tracker.update(
                 shared_frame.pixels, (gen, seq), context,
                 settings["detection_interval"], detect, frame=shared_frame, recognize=recognize,
@@ -178,7 +178,7 @@ def run_live_inference(node, pipeline):
             proposals = node.bbox_smoother.update(proposals, (gen, seq), context)
             # A track may leave the region between SAM3 refreshes.
             proposals = filter_roi(proposals, bounds)
-            # Classification fields follow individual proposals through KCF,
+            # Classification fields follow individual proposals through tracking,
             # including partial loss. Never zip survivors with an old label list.
             detections = proposals
             recognition = proposal_tracker.last_recognition
@@ -223,7 +223,7 @@ def run_live_inference(node, pipeline):
                     item["bbox3d_status"] = "disabled" if not node.param("pose_enabled") else "no_camera_depth"
             bbox3d_at = time.monotonic()
             # Diagnostic crops/features stay on their recognition frame;
-            # never relabel an old crop as the current KCF image.
+            # never relabel an old crop as the current tracking image.
             object_snapshot = (recognition_info["snapshot"]
                                if recognition_changed and detections else None)
             with node.lock:
@@ -279,7 +279,7 @@ def run_live_inference(node, pipeline):
                     ),
                 )
                 node.status = (
-                    f"{('SAM3 Torch-TensorRT' if proposal_source == 'sam3' else 'KCF')} → "
+                    f"{(getattr(detector, 'precision', 'SAM3') if proposal_source == 'sam3' else tracker_backend.upper())} → "
                     f"{encoder.description}{'' if recognition_changed else ' (cached)'} | {len(detections)} objects | "
                     f"{recognition_info['class_count']} classes / {recognition_info['reference_count']} references | "
                     f"{time.monotonic()-start:.2f}s inference"

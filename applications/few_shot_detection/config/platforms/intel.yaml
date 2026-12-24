@@ -1,14 +1,16 @@
-# Planning profile only: application implementation unavailable; startup fails explicitly.
+# EfficientSAM3 INT8 PTQ: encoders use f32 hint, decoder uses CPU; DINOv3 uses execution precision.
 platform: intel
 pipeline: dinov3_cases.platforms.intel.pipeline
 models:
-  sam3:
-    artifact: ../../artifacts/intel/sam3.xml
-  cat2real:
-    artifact: ../../artifacts/intel/cat2real.xml
-operations:
-  roi: cpu
-  plane: cpu
+  efficient_sam3:
+    directory: ../../artifacts/intel/efficient-sam3
+  dinov3:
+    model_id: facebook/dinov3-vits16-pretrain-lvd1689m
+    precision: fp16
+    # input_size: auto  # Override the deployment default with the HF processor size.
+  nanotrack:
+    directory: ../../artifacts/intel/nanotrack
 execution:
-  sam3: subprocess
-  timeout: 60.0
+  device: CPU
+  precision: f32
+  cache_dir: ../../artifacts/intel/cache

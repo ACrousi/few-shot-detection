@@ -5,7 +5,7 @@ import json
 from cv_bridge import CvBridgeError
 from dinov3_cases.geometry.depth_bbox import attach_bboxes3d
 
-def estimate_bboxes3d(bridge, param, pipeline, detections, inputs):
+def estimate_bboxes3d(bridge, param, detections, inputs, *, ray_cache, cloud_filter):
     if inputs is None:
         for item in detections:
             item["bbox3d_status"] = "missing_synchronized_registered_depth"
@@ -30,12 +30,12 @@ def estimate_bboxes3d(bridge, param, pipeline, detections, inputs):
             item["_depth_source"] = source
         attach_bboxes3d(
             detections, depth, info,
-            depth_scale=depth_scale, ray_cache=pipeline.depth_ray_cache,
+            depth_scale=depth_scale, ray_cache=ray_cache,
             min_depth=param("pose_min_depth"), max_depth=param("pose_max_depth"),
             depth_band=param("bbox3d_depth_band"),
             min_points=param("bbox3d_min_points"),
             quantile=param("bbox3d_quantile"),
-            cloud_filter=pipeline.cloud_filter,
+            cloud_filter=cloud_filter,
             cloud_frame=(depth_msg.header.frame_id, depth_msg.header.stamp.sec,
                          depth_msg.header.stamp.nanosec),
         )

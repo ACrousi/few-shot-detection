@@ -1,0 +1,41 @@
+name: few-shot-detection
+
+services:
+  isaac-ros:
+    image: few-shot-detection-kcf:local
+    build:
+      dockerfile: Dockerfile.isaac-ros
+    runtime: nvidia
+    privileged: true
+    # The existing Isaac ROS entrypoint maps admin to the host UID/GID.
+    user: root
+    entrypoint: ["/usr/local/bin/scripts/workspace-entrypoint.sh"]
+    # The image creates admin before this command. Persist device group
+    # membership so docker compose exec and VS Code sessions inherit it.
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        for device in /dev/dri/renderD* /dev/dri/card* /dev/nvmap; do
+          [ -c "$$device" ] || continue
+          gid="$$(stat -c '%g' "$$device")"
+          [ "$$gid" != 0 ] || continue
+          group_name="$$(getent group "$$gid" | cut -d: -f1)"
+          if [ -z "$$group_name" ]; then
+            group_name="gpu-device-$$gid"
+            sudo -n groupadd --gid "$$gid" "$$group_name"
+          fi
+          sudo -n usermod -aG "$$group_name" "$${USERNAME:-admin}"
+        done
+        exec sleep infinity
+    environment:
+      USERNAME: admin
+      APP_PLATFORM: nvidia
+      HOST_USER_UID: "${HOST_USER_UID:-1000}"
+      HOST_USER_GID: "${HOST_USER_GID:-1000}"
+      ISAAC_ROS_WS: /workspaces/few-shot-detection
+      ISAAC_ROS_PLATFORM: arm64-jetpack
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+    healthcheck:
+      start_period: 5s

@@ -4,7 +4,8 @@ import pytest
 import torch
 from PIL import Image
 
-from dinov3_cases.platforms.nvidia.gallery_matching import ObjectGallery, recognize_objects, compute_lab_histogram
+from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+from dinov3_cases.recognition.gallery_matching import ObjectGallery, recognize_objects, compute_lab_histogram
 
 from encoder_stub import ColorEncoder
 
@@ -34,7 +35,7 @@ def test_dino_threshold_and_lab_winner_drive_results_and_diagnostics(tmp_path):
     for label in ('blue', 'red'):
         (tmp_path / label).mkdir()
         Image.new('RGB', (32, 32), label).save(tmp_path / label / 'ref.png')
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     gallery.refresh(tmp_path, SameDescriptorEncoder(), 32, 16)
     # DINO slightly prefers blue; color evidence must make red the winner.
     gallery.features[gallery.labels.index('red')] = torch.tensor([.9, 0.])
@@ -70,7 +71,7 @@ def test_dino_threshold_and_lab_winner_drive_results_and_diagnostics(tmp_path):
 
 
 def make_gallery(scores, histograms, labels=None):
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     gallery.labels = labels or list('abcdef')[:len(scores)]
     gallery.paths = [f'{i}.png' for i in range(len(scores))]
     gallery.features = torch.tensor([[s] for s in scores])

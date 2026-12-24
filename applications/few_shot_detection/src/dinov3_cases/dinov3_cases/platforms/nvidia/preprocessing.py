@@ -3,11 +3,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from dinov3_cases.runtime import MODEL_ID
-REVISION = 'a763964f2041722ffcc5bc4c72e3cb241530727e'
+from .artifacts import INPUT_SIZE
 
 
-def prepare_cat2real_image(image, size=384):
+def prepare_cat2real_image(image, size=INPUT_SIZE):
     rgb = np.asarray(image.convert('RGB'), dtype=np.uint8)
     height, width = rgb.shape[:2]
     side = max(height, width)

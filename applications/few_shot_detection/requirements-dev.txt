@@ -1,3 +1,3 @@
-# Development checks only; setup_env.sh continues to install deployment requirements.
+# Development checks only; scripts/setup.sh continues to install deployment requirements.
 -r requirements.txt
 pytest==8.4.2

@@ -1,6 +1,6 @@
 """Object identity, rejection, duplicate proposals, and gallery lifecycle contracts."""
 
-from dinov3_cases.platforms.nvidia.diagnostics import object_debug_views, ObjectVisualizationSnapshot
+from dinov3_cases.recognition.diagnostics import object_debug_views, ObjectVisualizationSnapshot
 
 from types import SimpleNamespace
 
@@ -9,7 +9,9 @@ import pytest
 import torch
 from PIL import Image
 
-from dinov3_cases.platforms.nvidia.gallery_matching import ObjectGallery, compute_lab_histogram, clean_proposals, recognize_objects, validate_settings, validate_bbox_limits
+from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+from dinov3_cases.recognition.gallery_matching import ObjectGallery, compute_lab_histogram, recognize_objects
+from dinov3_cases.recognition.settings import clean_proposals, validate_settings, validate_bbox_limits
 from dinov3_cases.ros.messages import recognition_message
 
 from encoder_stub import ColorEncoder
@@ -106,7 +108,7 @@ def test_gallery_multi_class_unknown_and_filesystem_updates(tmp_path):
         folder = tmp_path / name
         folder.mkdir()
         Image.new("RGB", (32, 48), color).save(folder / "one.png")
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     assert gallery.refresh(tmp_path, ColorEncoder(), 64, 16)
     revision = gallery.gallery_version
     assert len(revision) == 64
@@ -140,7 +142,7 @@ def test_roi_coordinates_identity_and_ros_header(tmp_path):
     for label, color in [("a", "red"), ("b", "blue")]:
         (tmp_path / label).mkdir()
         Image.new("RGB", (40, 40), color).save(tmp_path / label / "one.png")
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     gallery.refresh(tmp_path, encoder, 64, 16)
     image = Image.new("RGB", (100, 50), "red")
     image.paste(Image.new("RGB", (50, 50), "blue"), (50, 0))
@@ -190,7 +192,7 @@ def test_object_heatmap_reuses_forward_and_best_reference(tmp_path):
     encoder = ColorEncoder()
     (tmp_path / "red").mkdir()
     Image.new("RGB", (32, 48), "red").save(tmp_path / "red/one.png")
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     gallery.refresh(tmp_path, encoder, 64, 16)
     # The pixels displayed as reference must be the same cached input used for encoding.
     (tmp_path / "red/one.png").unlink()
@@ -220,7 +222,7 @@ def test_heatmap_removes_left_and_right_padding_before_mapping_back_to_roi():
     # White padding occupies the first/last patch column; the crop is centered.
     features = torch.tensor([[[0., 1.], [1., 0.], [1., 0.], [0., 1.]]] * 4).reshape(16, 2)
     views, metadata = object_debug_views(
-        roi, prepared, features, torch.tensor([[1.0, 0.0]]), 64, 16
+        roi, prepared, features, torch.tensor([[1.0, 0.0]]), 64, 16, ops=TorchFeatureOps()
     )
     assert metadata["content_box"] == [16, 0, 48, 64]
     assert metadata["content_size"] == [32, 64] and metadata["input_size"] == [64, 64]
@@ -235,7 +237,7 @@ def test_empty_gallery_and_large_crop_visualizations():
     diagnostics = []
     proposal = dict(bbox=[0, 0, 1500, 3000], detection_score=0.9, detection_label="box")
     result = recognize_objects(
-        roi, [proposal], ColorEncoder(), ObjectGallery(), 64, 16, 0.75, diagnostics
+        roi, [proposal], ColorEncoder(), ObjectGallery(TorchFeatureOps()), 64, 16, 0.75, diagnostics
     )
     assert result[0]["reason"] == "empty_gallery"
     assert set(diagnostics[0]["views"]) == {"crop", "grid"}
@@ -243,7 +245,7 @@ def test_empty_gallery_and_large_crop_visualizations():
     assert diagnostics[0]["context"]["roi"].size == roi.size
     assert diagnostics[0]["metadata"]["preview_size"] == [1500, 3000]
     assert not diagnostics[0]["metadata"]["heatmap_available"]
-    snapshot = ObjectVisualizationSnapshot(result, diagnostics, ObjectGallery(), 64, 16)
+    snapshot = ObjectVisualizationSnapshot(result, diagnostics, ObjectGallery(TorchFeatureOps()), 64, 16)
     _, images = snapshot.render()
     from io import BytesIO
     assert Image.open(BytesIO(images[0, "crop"])).size == roi.size
@@ -271,7 +273,7 @@ def test_selected_label_compares_every_object_and_all_reference_images_without_f
     ]:
         (tmp_path / label).mkdir(exist_ok=True)
         Image.new("RGB", (32, 32), color).save(tmp_path / label / name)
-    gallery = ObjectGallery()
+    gallery = ObjectGallery(TorchFeatureOps())
     gallery.refresh(tmp_path, encoder, 32, 16)
     mixed = Image.new("RGB", (32, 32), "red")
     mixed.paste(Image.new("RGB", (16, 32), "blue"), (16, 0))
@@ -322,7 +324,7 @@ def test_selected_label_compares_every_object_and_all_reference_images_without_f
 
 
 def test_deferred_diagnostics_do_not_render_until_requested(monkeypatch):
-    import dinov3_cases.platforms.nvidia.gallery_matching as grounded
+    import dinov3_cases.recognition.gallery_matching as grounded
 
     image = Image.new("RGB", (32, 32), "red")
     proposals = clean_proposals([[0, 0, 32, 32]], [0.9], ["box"], image.size)
@@ -335,8 +337,8 @@ def test_deferred_diagnostics_do_not_render_until_requested(monkeypatch):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(grounded, "build_object_diagnostic", render)
-    monkeypatch.setattr("dinov3_cases.platforms.nvidia.diagnostics.build_object_diagnostic", render)
-    gallery = ObjectGallery()
+    monkeypatch.setattr("dinov3_cases.recognition.diagnostics.build_object_diagnostic", render)
+    gallery = ObjectGallery(TorchFeatureOps())
     results = recognize_objects(
         image,
         proposals,
@@ -374,7 +376,7 @@ def test_square_object_padding_is_removed_from_heatmap():
     features = torch.tensor([[[0., 1.]] * 4, [[1., 0.]] * 4,
                              [[1., 0.]] * 4, [[0., 1.]] * 4]).reshape(16, 2)
     views, metadata = object_debug_views(
-        roi, prepared, features, torch.tensor([[1.0, 0.0]]), 64, 16
+        roi, prepared, features, torch.tensor([[1.0, 0.0]]), 64, 16, ops=TorchFeatureOps()
     )
     assert metadata["content_box"] == [0, 16, 64, 48]
     assert metadata["input_size"] == [64, 64]
@@ -425,7 +427,7 @@ def test_web_settings_accept_interval_and_reject_invalid_values(tmp_path, monkey
     from dinov3_cases.api.routes import create_app
 
     check_kcf = Mock()
-    monkeypatch.setattr("dinov3_cases.live_state.check_kcf", check_kcf)
+    monkeypatch.setattr("dinov3_cases.tracking.kcf.check_kcf", check_kcf)
 
     node = SimpleNamespace(
         gallery_dir=tmp_path, capture_camera=Mock(), lock=threading.Lock(), image_changed=threading.Event(),
@@ -439,7 +441,7 @@ def test_web_settings_accept_interval_and_reject_invalid_values(tmp_path, monkey
     client = create_app(node).test_client()
     response = client.post("/api/grounding", json={"detection_interval": 5})
     assert response.status_code == 200
-    check_kcf.assert_called_once_with()
+    check_kcf.assert_not_called()
     assert response.json["grounding"]["detection_interval"] == 5
     assert node.generation == 1
     for value in (-1, True, float("inf"), "5"):
@@ -467,7 +469,7 @@ def test_batched_gallery_preserves_single_object_ranking_and_order(tmp_path):
     encoder=ColorEncoder()
     for name,color in [('red','red'),('blue','blue')]:
         (tmp_path/name).mkdir();Image.new('RGB',(32,32),color).save(tmp_path/name/'one.png')
-    gallery=ObjectGallery();gallery.refresh(tmp_path,encoder,64,16)
+    gallery=ObjectGallery(TorchFeatureOps());gallery.refresh(tmp_path,encoder,64,16)
     descriptors=torch.tensor([[1.,0.,0.],[0.,0.,1.],[0.,1.,0.]])
     histograms=[compute_lab_histogram(Image.new('RGB',(20,20),c)) for c in ('red','blue','green')]
     expected=[gallery.classify(d,.75,lab_histogram=h) for d,h in zip(descriptors,histograms)]

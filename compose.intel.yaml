@@ -1,0 +1,18 @@
+name: few-shot-detection-linux
+
+services:
+  isaac-ros:
+    image: "${COMPOSE_PROJECT_NAME}:local"
+    build:
+      dockerfile: Dockerfile.intel
+      args:
+        HOST_USER_UID: "${HOST_USER_UID:-1000}"
+        HOST_USER_GID: "${HOST_USER_GID:-1000}"
+    user: admin
+    environment:
+      DINOV3_VENV: /workspaces/few-shot-detection/.venv
+      APP_PLATFORM: intel
+    # start.sh mounts the GPU and USB device directories when present.
+    device_cgroup_rules:
+      - 'c 226:* rmw'
+      - 'c 189:* rw'

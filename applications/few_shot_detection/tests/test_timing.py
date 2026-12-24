@@ -50,7 +50,7 @@ def test_nonincreasing_clock_restarts_measurement():
 
 def test_model_timings_keep_latest_success_while_busy_or_failed():
     now = [10.0]
-    timings = ModelTimings(clock=lambda: now[0])
+    timings = ModelTimings(tracker='kcf', clock=lambda: now[0])
     assert not timings.snapshot()['dinov3']['valid']
     with timings.measure('dinov3', (2, 40)):
         now[0] += .25
@@ -68,7 +68,7 @@ def test_model_timings_keep_latest_success_while_busy_or_failed():
 
 
 def test_old_context_completion_does_not_replace_new_model_timings():
-    timings = ModelTimings()
+    timings = ModelTimings(tracker='kcf')
     old = timings.set_context('camera')
     with timings.measure('sam3', (0, 10), old):
         new = timings.set_context('upload')

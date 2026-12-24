@@ -4,8 +4,11 @@ pipeline: dinov3_cases.platforms.nvidia.pipeline
 models:
   sam3:
     artifact: ../../artifacts/sam3/vision-fp16-native.ts
-  cat2real:
-    artifact: ../../artifacts/cat2real-dinov3-384/cat2real-fp32-batch8-trt.ts
+  dinov3:
+    model_id: zhanganyi88/Cat2Real-DINOv3-384
+    precision: fp32
+    max_batch_size: 8
+    # input_size: auto  # Override the deployment default with the HF processor size.
 operations:
   roi: cuda
 execution:

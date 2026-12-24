@@ -3,12 +3,14 @@ import numpy as np
 import torch
 
 from dinov3_cases.platforms.nvidia.preprocessing import prepare_cat2real_image
-from dinov3_cases.platforms.nvidia.gallery_matching import encode_object
+from dinov3_cases.platforms.nvidia.feature_ops import TorchFeatureOps
+from dinov3_cases.recognition.gallery_matching import encode_object
 
 
 class ColorEncoder:
     def __init__(self, size=64):
         self.size = size
+        self.stride = 16
         self.calls = 0
 
     def prepare_image(self, image, max_side, stride):
@@ -24,4 +26,4 @@ class ColorEncoder:
         return features, descriptor
 
     def encode_regions(self, image, boxes):
-        return [encode_object(self, image.crop(box), self.size, 16) for box in boxes]
+        return [encode_object(self, image.crop(box), self.size, self.stride, ops=TorchFeatureOps()) for box in boxes]

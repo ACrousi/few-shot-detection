@@ -169,7 +169,7 @@ async function refresh() {
   sam3Region.update(d.sam3_roi, d.source);
   sam3Intervals.update(d.sam3_inference_events);
   el('model-timings').textContent = [
-    ['kcf_ms', 'KCF tracking'], ['dinov3_ms', 'DINOv3 recognition'], ['sam3_ms', 'SAM3 detection']
+    [d.tracker_backend + '_ms', 'Tracking'], ['dinov3_ms', 'DINOv3 recognition'], ['sam3_ms', 'SAM3 detection']
   ].map(([key, label]) => {
     const timing = d.model_timings?.[key];
     const duration = Number.isFinite(timing) ? timing.toFixed(1) + ' ms' : '—';

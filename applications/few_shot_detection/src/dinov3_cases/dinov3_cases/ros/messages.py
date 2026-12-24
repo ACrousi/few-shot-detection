@@ -2,7 +2,6 @@
 
 import numpy as np
 from geometry_msgs.msg import Point, Quaternion
-from isaac_ros_apriltag_interfaces.msg import AprilTagDetection, AprilTagDetectionArray
 from dinov3_cases.geometry.depth_bbox import _rotation_quaternion
 
 
@@ -90,6 +89,8 @@ def apriltag_message(items, header):
     retain the depth measurement time; pixel bounds use the array header.
     Covariance is left at its default (not estimated).
     """
+    from isaac_ros_apriltag_interfaces.msg import AprilTagDetection, AprilTagDetectionArray
+
     message = AprilTagDetectionArray(header=header)
     for item in items:
         if "bbox3d" not in item:

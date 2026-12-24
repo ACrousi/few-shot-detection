@@ -4,7 +4,6 @@ import time
 from io import BytesIO
 from flask import Flask, jsonify, request, Response, render_template
 from PIL import Image
-from dinov3_cases.runtime import MODEL_ID, GROUNDING_MODEL_ID, INPUT_SIZE
 from dinov3_cases.api.image_manager import register_image_manager
 from dinov3_cases.inference.sam3_roi import DEFAULT_ROI, validate_roi, roi_bounds
 from dinov3_cases import live_state
@@ -43,7 +42,7 @@ def create_app(node):
 
     @app.get("/")
     def index():
-        return render_template("cases.html", input_size=INPUT_SIZE,
+        return render_template("cases.html", input_size=node.platform_pipeline.status()["object_max_side"],
                                bbox_mode=node.bbox_visualization_mode)
 
     @app.get("/api/status")
@@ -55,12 +54,8 @@ def create_app(node):
                 if node.camera_received_at is None
                 else time.monotonic() - node.camera_received_at
             )
-            platform = getattr(node, "platform_pipeline", None)
-            platform_status = platform.status() if platform is not None else dict(
-                platform="nvidia", grounding_backend="trt", inference_backend="trt",
-                grounding_execution="subprocess", grounding_engine_path=None)
             return jsonify(
-                **platform_status,
+                **node.platform_pipeline.status(),
                 cases=cases,
                 selected=node.selected_class,
                 source=node.source,
@@ -75,18 +70,14 @@ def create_app(node):
                 overlay_ready=node.video_at is not None,
                 bbox_visualization_mode=node.bbox_visualization_mode,
                 grounding=node.grounding_settings,
-                grounding_model_id=GROUNDING_MODEL_ID,
                 grounding_schedule=(node.proposal_tracker.scheduler_metrics()
                                     if getattr(node, "proposal_tracker", None) is not None else None),
                 grounding_precision=getattr(getattr(node, "grounding_detector", None), "precision", None),
                 grounding_worker=getattr(
                     getattr(node, "grounding_detector", None), "worker_info", None
                 ),
-                object_max_side=INPUT_SIZE,
-                object_square_input=True,
                 reference_revision=node.generation,
                 reference_stride=node.reference_stride,
-                model_id=MODEL_ID,
                 backend_description=node.backend_description,
                 camera_topic=node.param("image_topic"),
                 camera_age=age,

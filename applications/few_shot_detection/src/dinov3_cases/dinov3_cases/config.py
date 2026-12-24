@@ -7,7 +7,7 @@ Keep deployment overrides in config/dinov3_cases.yaml.
 import numpy as np
 
 from dinov3_cases.runtime import CASES_DIR
-from dinov3_cases.tracking.kcf import check_kcf, validate_tracker_settings
+from dinov3_cases.platforms import DEFAULT_PLATFORM_CONFIG
 from dinov3_cases.tracking.async_tracker import validate_missed_seconds
 from dinov3_cases.geometry.async_bbox3d import validate_bbox3d_max_age
 from dinov3_cases.recognition.settings import DEFAULT_PROMPT, validate_settings, validate_bbox_limits, validate_containment_threshold
@@ -24,7 +24,7 @@ SECONDS_PARAMETERS = frozenset({
 def default_parameters():
     """Return a fresh set of ROS parameter defaults."""
     return dict(
-        platform_config="config/platforms/nvidia.yaml",
+        platform_config=DEFAULT_PLATFORM_CONFIG,
         cases_dir=str(CASES_DIR),
         grounding_prompt=DEFAULT_PROMPT,
         grounding_box_threshold=0.3,
@@ -33,9 +33,6 @@ def default_parameters():
         grounding_detection_interval=0.0,
         bbox_smoothing_seconds=0.1,
         opencv_num_threads=0,
-        kcf_detect_threshold=0.5,
-        tracker_width=640,
-        tracker_height=384,
         tracker_max_missed_seconds=1.0,
         grounding_min_bbox_width=0,
         grounding_min_bbox_height=0,
@@ -86,8 +83,6 @@ def validate_parameters(param):
     )
     settings["prompt"] = validate_settings(**settings)
     validate_missed_seconds(param("tracker_max_missed_seconds"))
-    check_kcf()
-    validate_tracker_settings(param("tracker_width"), param("tracker_height"), param("kcf_detect_threshold"))
     validate_containment_threshold(param("grounding_containment_threshold"))
     if not 1 <= param("grounding_max_detections") <= 100:
         raise ValueError("grounding_max_detections must be between 1 and 100.")

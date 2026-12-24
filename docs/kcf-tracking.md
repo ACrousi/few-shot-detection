@@ -31,7 +31,7 @@ SAM3 定期重新偵測負責更新物件尺寸、補回失追；
 
 `opencv-contrib-python` 已在應用依賴中。單獨移植追蹤時，只需 NumPy 與提供 `TrackerKCF_create` 的 OpenCV；不需要 Torch、TensorRT、CUDA 或 ROS。
 
-`setup_all.sh` 安裝 Python 環境並檢查 KCF，不需編譯 CUDA geometry。
+工作區根目錄的 `./setup.sh nvidia` 安裝 Python 環境並檢查 KCF，不需編譯 CUDA geometry。
 GPU ROI 使用 PyTorch CUDA 算子，3D 平面擬合使用 Open3D CPU；模型推論仍使用 NVIDIA TensorRT。
 Compose image 名稱為 `few-shot-detection-kcf:local`。
 

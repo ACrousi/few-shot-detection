@@ -55,10 +55,6 @@ def test_node_converts_depth_units_and_keeps_original_snapshot(encoding, scale):
     node.bridge.imgmsg_to_cv2.return_value = np.full((120, 160), scale).astype(
         np.uint16 if encoding == "16UC1" else np.float32)
     items = [dict(label="medicine", score=.9, bbox=[35, 40, 125, 80])]
-    from dinov3_cases.platforms import load_pipeline
-    node.platform_pipeline=load_pipeline('config/platforms/nvidia.yaml')
-    node.platform_pipeline.cloud_filter=node.cloud_filter
-    node.platform_pipeline.depth_ray_cache=node.depth_ray_cache
     FewShotDetectionNode.estimate_bboxes3d(node, items, inputs)
     source = items[0]["_depth_source"]
     assert source["depth_unit"] == ("mm" if encoding == "16UC1" else "m")
