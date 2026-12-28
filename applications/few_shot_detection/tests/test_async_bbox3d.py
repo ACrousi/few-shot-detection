@@ -7,6 +7,7 @@ from std_msgs.msg import Header
 
 from dinov3_cases.geometry.async_bbox3d import AsyncBBox3D, validate_bbox3d_max_age
 from dinov3_cases.ros.messages import bboxes3d_message
+from dinov3_cases.tracking.identities import TrackIdentities
 
 
 def detection(x=0, label="medicine"):
@@ -89,6 +90,28 @@ def test_3d_cache_follows_track_id_after_detector_correction(worker):
     assert corrected[0]['bbox3d']['position'][0] == 0.
     assert corrected[0]['track_id'] == 7
     assert not errors
+
+
+def test_duplicate_handoff_uses_original_depth_until_next_measurement(worker):
+    pipeline, entered, release, completed, _, _ = worker
+    identities = TrackIdentities()
+    can = dict(detection(), detection_label='can', bbox=[818, 310, 1004, 714])
+    box = dict(detection(), detection_label='box', bbox=[816, 308, 1006, 709])
+    initial, _ = identities.assign([can], [])
+    submit(pipeline, items=initial)
+    assert entered.wait(1)
+    release.set()
+    assert completed.wait(1)
+
+    # The second measurement is blocked. Rendering and ROS need the same
+    # original, still-fresh measurement even when the winning prompt changes.
+    winners, _, _ = identities.assign_handoff([box, can], initial, [], .5)
+    output, _, _ = submit(pipeline, 2, items=winners)
+    assert [p['detection_label'] for p in output] == ['box']
+    assert output[0]['bbox3d_source']['stamp']['sec'] == 1
+    message = bboxes3d_message(output, Header())
+    assert [d.id for d in message.detections] == [str(initial[0]['track_id'])]
+    assert message.header.stamp.sec == 1
 
 
 def test_new_object_at_same_location_cannot_inherit_previous_3d_cache(worker):

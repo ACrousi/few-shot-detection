@@ -45,32 +45,36 @@ def match_objects(previous, current):
     return matches
 
 
-def contained_track_ids(items, threshold):
-    """Suppress smaller current boxes, using intersection / smaller-box area.
+def _contained_by(items, threshold):
+    """Map suppressed indices to winners using intersection / smaller-box area.
 
     Recompute areas from tracked coordinates; seed-frame area may be stale.
     Equal-area duplicates prefer the higher detection score, then input order.
     """
     if threshold == 0:
-        return set()
+        return {}
     def area(item):
         x0, y0, x1, y1 = item["bbox"]
         return max(0, x1-x0) * max(0, y1-y0)
 
-    kept, retired = [], set()
-    for item in sorted(items, key=lambda item: (area(item), item.get("detection_score", 0)),
-                       reverse=True):
+    kept, retired = [], {}
+    for index, item in sorted(enumerate(items), key=lambda pair: (
+            area(pair[1]), pair[1].get("detection_score", 0)), reverse=True):
         a, size = item["bbox"], area(item)
-        for other in kept:
-            b = other["bbox"]
+        for winner in kept:
+            b = items[winner]["bbox"]
             intersection = max(0, min(a[2], b[2])-max(a[0], b[0])) * max(
                 0, min(a[3], b[3])-max(a[1], b[1]))
             if size > 0 and intersection / size >= threshold:
-                retired.add(item["track_id"])
+                retired[index] = winner
                 break
         else:
-            kept.append(item)
+            kept.append(index)
     return retired
+
+
+def contained_track_ids(items, threshold):
+    return {items[i]["track_id"] for i in _contained_by(items, threshold)}
 
 
 class TrackIdentities:
@@ -113,9 +117,38 @@ class TrackIdentities:
             self.recent[item["track_id"]] = (dict(item, bbox=list(item["bbox"])), now)
         self.recognized.intersection_update(self.recent)
 
-    def assign(self, items, live):
-        self.observe(live)
+    def assign_handoff(self, items, visible, hidden, threshold):
+        """Resolve containment on the merged frame before committing public IDs."""
+        live = [*visible, *hidden]
         matches = match_objects(live, items)
+        replaced = set(matches.values())
+        retained = [p for i, p in enumerate(visible) if i not in replaced]
+        suppressed = _contained_by([*items, *retained], threshold)
+        if suppressed:
+            retained = [p for i, p in enumerate(retained, len(items)) if i not in suppressed]
+            # A smaller, better aligned duplicate can win the initial match but
+            # lose containment. Only its actual winner may inherit that match.
+            displaced = {}
+            for loser, winner in suppressed.items():
+                if loser in matches and winner < len(items) and winner not in matches:
+                    displaced.setdefault(winner, []).append(matches[loser])
+            for winner, previous in displaced.items():
+                recovered = match_objects([live[i] for i in previous], [items[winner]])
+                if recovered:
+                    matches[winner] = previous[recovered[0]]
+            survivors = [i for i in range(len(items)) if i not in suppressed]
+            items = [items[i] for i in survivors]
+            matches = {i: matches[old] for i, old in enumerate(survivors) if old in matches}
+        retained.extend(p for i, p in enumerate(hidden, len(visible)) if i not in replaced)
+        assigned, matches = self.assign(items, live, matches=matches)
+        surviving = {p["track_id"] for p in [*assigned, *retained]}
+        self.forget({p["track_id"] for p in live} - surviving)
+        return assigned, {i: live[old] for i, old in matches.items()}, retained
+
+    def assign(self, items, live, *, matches=None):
+        self.observe(live)
+        if matches is None:
+            matches = match_objects(live, items)
         live_ids = {item["track_id"] for item in live}
         lost = [item for key, (item, _) in self.recent.items() if key not in live_ids]
         unmatched = [index for index in range(len(items)) if index not in matches]

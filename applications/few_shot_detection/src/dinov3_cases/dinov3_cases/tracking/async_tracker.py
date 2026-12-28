@@ -298,9 +298,11 @@ class AsyncProposals:
                 item.update(classification, recognition_pending=False)
         return applied
 
-    def _filter(self):
+    def _filter(self, *, handoff):
         hidden = self.active.hidden
-        retired = contained_track_ids(self.active.proposals, self.containment_threshold)
+        # Handoffs already applied containment before committing the new IDs.
+        retired = set() if handoff else contained_track_ids(
+            self.active.proposals, self.containment_threshold)
         retired |= self.identities.retire_unknown(
             [p for p in self.active.proposals if not p.get("recognition_pending")])
         self.active.keep([*(p for p in self.active.proposals if p['track_id'] not in retired), *hidden])
@@ -378,20 +380,19 @@ class AsyncProposals:
             try:
                 ready_serial = candidate.frame_key
                 candidate.update(pixels, serial)
-                live = self.active.owned if self.active is not None else []
-                candidate.proposals, matches = self.identities.assign(candidate.proposals, live)
+                candidate.proposals, matches, retained = self.identities.assign_handoff(
+                    candidate.proposals,
+                    self.active.proposals if self.active is not None else [],
+                    self.active.hidden if self.active is not None else [],
+                    self.containment_threshold)
                 if self.defer_recognition:
-                    for index, old in matches.items():
+                    for index, previous in matches.items():
                         item = candidate.proposals[index]
                         if item.get('recognition_pending'):
-                            previous = live[old]
                             item.update({k: previous[k] for k in _CLASSIFICATION_FIELDS if k in previous})
-                for item in candidate.proposals:
-                    candidate.metadata[item['tracker_id']] = dict(item)
+                candidate.metadata = {item['tracker_id']: dict(item) for item in candidate.proposals}
                 # Move unmatched owners intact; native contexts cannot transfer
                 # individual tracker handles between generations.
-                replaced = set(matches.values())
-                retained = [p for index, p in enumerate(live) if index not in replaced]
                 contexts = []
                 last_seen = {}
                 if self.active is not None:
@@ -418,7 +419,7 @@ class AsyncProposals:
 
         if result is not None:
             # SAM3 misses never retire healthy native tracks.
-            self._filter()
+            self._filter(handoff=ready is not None)
             result = self.active.proposals, result[1]
 
         with self.lock:

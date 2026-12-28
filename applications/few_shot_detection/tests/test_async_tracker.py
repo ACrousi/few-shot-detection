@@ -272,6 +272,56 @@ def test_containment_filters_after_merging_retained_tracks(pixels):
         scheduler.close()
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+def test_duplicate_handoff_keeps_identity_and_classifies_the_surviving_seed(pixels, reverse):
+    scheduler, trackers, first = seed_spatial(pixels, containment_threshold=.5,
+                                             defer_recognition=True)
+    entered, release = threading.Event(), threading.Event()
+    # The smaller "can" matches A exactly, but the larger "box" wins containment.
+    candidates = [dict(box(1), detection_label='can'),
+                  dict(box(0, size=12), detection_label='box')]
+    if reverse:
+        candidates.reverse()
+
+    def recognize(image, items, key):
+        entered.set()
+        assert release.wait(5)
+        return [dict(p, label='new-' + p['detection_label']) for p in items], {}
+
+    try:
+        scheduler.force_detection = True
+        scheduler.update(pixels, 2, 'camera', 100, lambda _: (candidates, {}), recognize=recognize)
+        assert entered.wait(2)
+        pending, _ = scheduler.update(pixels, 3, 'camera', 100, detect)
+        assert [p['track_id'] for p in pending] == [p['track_id'] for p in first]
+        assert pending[0]['bbox'] == [1, 0, 13, 12]
+        assert pending[0]['recognition_pending'] and pending[0]['label'] == 'A'
+        release.set()
+        scheduler.thread.join(3)
+        result, _ = scheduler.update(pixels, 4, 'camera', 100, detect)
+        assert [(p['track_id'], p['label']) for p in result] == [
+            (first[0]['track_id'], 'new-box'), (first[1]['track_id'], 'B')]
+        assert set(trackers[-1].metadata) == {pending[0]['tracker_id']}
+        assert not scheduler.active.hidden
+    finally:
+        release.set()
+        scheduler.close()
+
+
+def test_suppressed_match_cannot_transfer_id_to_oversized_box_or_neighbor(pixels):
+    scheduler, _, first = seed_spatial(pixels, containment_threshold=.8)
+    try:
+        # A's exact match loses to a box too large to be A. A nearby third
+        # proposal passes the distance gate but did not suppress A.
+        result, _ = refresh(scheduler, pixels, 2, [
+            box(1, 'A'), box(-19, 'large', size=30), box(6, 'neighbor')])
+        assert [p['label'] for p in result] == ['large', 'neighbor', 'B']
+        assert first[0]['track_id'] not in scheduler.identities.recent
+        assert result[-1]['track_id'] == first[1]['track_id']
+    finally:
+        scheduler.close()
+
+
 def test_reset_closes_all_retained_contexts(pixels):
     scheduler, trackers, first = seed_spatial(pixels)
     try:
