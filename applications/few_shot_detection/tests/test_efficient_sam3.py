@@ -126,5 +126,8 @@ def test_intel_default_download_fetches_ir_and_dinov3_offline(tmp_path, monkeypa
                           for name in EFFICIENT_FILES]
     manifest = tmp_path/'models/intel/efficient-sam3/manifest.json'
     read_manifest(manifest,EFFICIENT_FILES,'int8_ptq_gpu')
+    downloaded.clear()
+    module.download_efficient(manifest.parent)
+    assert not downloaded
     receipt = json.loads((tmp_path/'models/dinov3-s/source/download-source.json').read_text())
     assert receipt == dict(model_id=DINO_ID,revision=DINO_REVISION)

@@ -1,4 +1,5 @@
 """Official-model ROS/HTTP smoke, including a deliberately stalled renderer."""
+import argparse
 import io
 import json
 from pathlib import Path
@@ -13,10 +14,14 @@ from PIL import Image
 import rclpy
 
 from dinov3_cases.ros.node import FewShotDetectionNode
+from dinov3_cases.platforms import NVIDIA_PROFILES
 from dinov3_cases.runtime import ARTIFACTS
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--profile', choices=NVIDIA_PROFILES, default='standard')
+    profile = parser.parse_args().profile
     image = Image.open(ARTIFACTS / 'validation/person.jpg').convert('RGB')
     entered, release = threading.Event(), threading.Event()
     from dinov3_cases.ros import node as pipeline
@@ -37,7 +42,7 @@ def main():
 
     with tempfile.TemporaryDirectory() as directory:
         rclpy.init(args=['--ros-args', '-p', f'cases_dir:={directory}', '-p', 'port:=0',
-                        '-p', 'platform_config:=config/platforms/nvidia.yaml', '-p', 'pose_enabled:=false', '-p', 'grounding_prompt:=person'])
+                        '-p', f'platform_config:={NVIDIA_PROFILES[profile]}', '-p', 'pose_enabled:=false', '-p', 'grounding_prompt:=person'])
         node = FewShotDetectionNode()
         client = node.app.test_client()
         packets = []
@@ -63,8 +68,12 @@ def main():
                 assert entered.wait(5)
                 detections = client.get('/api/detections').json['detections']
                 assert detections and not status['overlay_ready']
-                assert status['grounding_worker']['tensorrt'].startswith('11.')
-                assert status['grounding_execution'] == 'subprocess'
+                if profile == 'efficient':
+                    assert status['grounding_backend'] == 'openvino'
+                    assert status['grounding_execution'] == 'inprocess'
+                else:
+                    assert status['grounding_worker']['tensorrt'].startswith('11.')
+                    assert status['grounding_execution'] == 'subprocess'
                 assert status['performance']['render_ms'] is None
                 release.set()
                 wait_for(lambda s: s['overlay_ready'])
@@ -87,8 +96,8 @@ def main():
                 rows.append(status['performance'])
             wait_for(lambda _: 'memory-smoke-3' in ros_results, seconds=10)
             report = dict(passed=True, bbox_before_image=True, camera_frames=len(rows),
-                          ros_results=ros_results, worker=status['grounding_worker'], rows=rows)
-            output = ARTIFACTS / 'sam3/memory_pipeline_validation.json'
+                          ros_results=ros_results, worker=status.get('grounding_worker'), rows=rows)
+            output = ARTIFACTS / ('nvidia-efficient' if profile == 'efficient' else 'sam3') / 'memory_pipeline_validation.json'
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(report, indent=2)+'\n')
             print(json.dumps(report, indent=2))

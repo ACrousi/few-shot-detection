@@ -23,7 +23,7 @@ DINO_REVISION = PINS[DINO_ID]
 def read_manifest(path, required, precision='fp16'):
     path = Path(path)
     if not path.is_file():
-        raise ValueError(f'Missing OpenVINO metadata: {path}; run ./build_intel_models.sh')
+        raise ValueError(f'Missing OpenVINO metadata: {path}. Run ./build_intel_models.sh --download')
     data = json.loads(path.read_text())
     if data.get('schema') != SCHEMA or data.get('weight_precision') != precision:
         raise ValueError(f'Unsupported OpenVINO artifact schema/precision: {path}')
@@ -39,15 +39,23 @@ def read_manifest(path, required, precision='fp16'):
     return data
 
 
-def validate_bundle(models, options=None):
-    detector = Path(models['efficient_sam3']['directory'])
-    dino = Path(models['dinov3']['artifact'])
-    detector_meta = read_manifest(detector / 'manifest.json', EFFICIENT_FILES, 'int8_ptq_gpu')
+def validate_efficient(directory):
+    manifest = Path(directory) / 'manifest.json'
+    if not manifest.is_file():
+        raise ValueError(f'Missing EfficientSAM3 manifest: {manifest}. Run ./build_intel_models.sh '
+                         '--target efficient-sam3 --download or ./build_nvidia_models.sh '
+                         '--profile efficient --target efficient-sam3 --download')
+    detector_meta = read_manifest(manifest, EFFICIENT_FILES, 'int8_ptq_gpu')
     if (detector_meta.get('interface') != 'efficient-sam3'
             or detector_meta.get('model_id') != EFFICIENT_ID
             or detector_meta.get('revision') != EFFICIENT_REVISION
             or detector_meta.get('variant') != EFFICIENT_VARIANT):
         raise ValueError('Pinned EfficientSAM3 INT8 PTQ GPU artifact required')
+
+
+def validate_bundle(models, options=None):
+    validate_efficient(models['efficient_sam3']['directory'])
+    dino = Path(models['dinov3']['artifact'])
     dino_meta = read_manifest(dino.with_suffix('.json'), [dino.name, dino.with_suffix('.bin').name], 'fp16')
     if dino_meta.get('interface') not in ('dinov3-s-grid-cls', 'dinov3-grid-cls'):
         raise ValueError('Expected a DINOv3 grid and CLS descriptor')

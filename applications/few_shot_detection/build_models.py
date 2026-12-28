@@ -1,4 +1,4 @@
-"""Build/validate official Torch-TensorRT SAM3 and DINOv3 ViT."""
+"""Build NVIDIA DINOv3 TensorRT with either SAM3 TensorRT or EfficientSAM3 OpenVINO CPU."""
 import argparse
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,6 +10,8 @@ import time
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT/'src/dinov3_cases'))
 from dinov3_cases.platforms.nvidia.artifacts import GROUNDING_MODEL_ID, SAM3_REVISION
+from dinov3_cases.platforms import NVIDIA_PROFILES
+from dinov3_cases.runtime import PROJECT, ARTIFACTS
 from dinov3_cases.platforms.dinov3 import settings, digest
 from dinov3_cases.platforms.dino_build import describe, download, resolve_source, reusable
 
@@ -24,7 +26,23 @@ def metrics(reference, actual):
     return dict(finite=True,relative_l2=relative,cosine=cosine)
 
 
+def prepare_efficient(args):
+    from dinov3_cases.platforms.nvidia.pipeline import load_efficient
+    from PIL import Image
+    if args.download:
+        from download_models import download_efficient
+        download_efficient(args.detector_path)
+    detector = load_efficient(args.detector_path)
+    try:
+        detector.detect(Image.new('RGB', (128, 128)), 'box.', .5, 1)
+        print(f'EfficientSAM3 OpenVINO CPU inference OK: {args.detector_path}', flush=True)
+    finally:
+        detector.close()
+
+
 def build(target, args, staging):
+    if target == 'efficient-sam3':
+        return prepare_efficient(args)
     from huggingface_hub.utils import disable_progress_bars
     disable_progress_bars()
     import torch
@@ -54,7 +72,7 @@ def build(target, args, staging):
     else:
         spec = dict(size=1008, model_id=GROUNDING_MODEL_ID, revision=SAM3_REVISION, dtype='fp16')
         max_batch = 1
-        path = args.artifacts / 'sam3/vision-fp16.ts'
+        path = args.detector_path
         source = path.parent / 'source'
         if args.download:
             from huggingface_hub import snapshot_download
@@ -62,7 +80,7 @@ def build(target, args, staging):
                               allow_patterns=['*.json','*.safetensors','*.txt','*.model'])
         if not (source/'model.safetensors').is_file():
             raise FileNotFoundError(f'Missing {source}; use --download after HF access is configured.')
-    if args.artifact_suffix:
+    if args.artifact_suffix and not path.stem.endswith('-' + args.artifact_suffix):
         path = path.with_stem(path.stem + '-' + args.artifact_suffix)
     out = path.parent
     out.mkdir(parents=True, exist_ok=True)
@@ -161,11 +179,14 @@ def build(target, args, staging):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--target',choices=['all','sam3','cat2real','dinov3'],default='all')
-    p.add_argument('--artifacts',type=Path,default=ROOT/'artifacts')
+    p.add_argument('--target',choices=['all','sam3','efficient-sam3','cat2real','dinov3'],default='all')
+    p.add_argument('--artifacts',type=Path,default=ARTIFACTS)
     p.add_argument('--max-batch-size',type=int,choices=range(1,9),help='DINOv3 dynamic batch profile; preserves the original batch-1 artifact')
     p.add_argument('--artifact-suffix',default='',help='Build a separately named artifact without replacing the original')
-    p.add_argument('--config', type=Path, help='NVIDIA platform YAML')
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument('--profile', choices=NVIDIA_PROFILES, default='standard',
+                           help='standard: SAM3 + Cat2Real (default), efficient: EfficientSAM3 + Meta ViT-S/16')
+    selection.add_argument('--config', type=Path, help='NVIDIA platform YAML')
     p.add_argument('--dinov3-source', type=Path, help='Local HF checkpoint directory')
     p.add_argument('--force', action='store_true', help='Rebuild DINOv3 even on a cache hit')
     p.add_argument('--download',action='store_true',help='Download pinned official checkpoints/tokenizers')
@@ -174,7 +195,19 @@ def main():
     if args.artifact_suffix and not all(c.isalnum() or c in "-_" for c in args.artifact_suffix):
         p.error("artifact suffix must contain only letters, digits, dash or underscore")
     from contextlib import ExitStack
-    targets = ['dinov3', 'sam3'] if args.target == 'all' else [args.target]
+    from dinov3_cases.platforms.nvidia.pipeline import Pipeline
+    args.config = (args.config or PROJECT / NVIDIA_PROFILES[args.profile]).resolve()
+    with Pipeline(args.config) as pipeline:
+        detector = 'efficient-sam3' if pipeline.efficient else 'sam3'
+        args.detector_path = pipeline.detector_path
+        if args.detector_path.is_relative_to(ARTIFACTS):
+            args.detector_path = args.artifacts / args.detector_path.relative_to(ARTIFACTS)
+        if args.target in ('sam3', 'efficient-sam3') and args.target != detector:
+            p.error(f'{args.config.name} selects {detector}, not {args.target}')
+        if pipeline.efficient and args.target == 'cat2real':
+            p.error('Use --target dinov3 for the efficient profile')
+        print(f'{args.config.name}: {detector} + {pipeline.dino.model_id}', flush=True)
+    targets = ['dinov3', detector] if args.target == 'all' else [args.target]
     for target in targets:
         with ExitStack() as staging:
             build('dinov3' if target == 'cat2real' else target, args, staging)

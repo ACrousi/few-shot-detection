@@ -1,7 +1,7 @@
 # few-shot-detection
 
 Intel 使用 OpenVINO 執行 EfficientSAM3 偵測、DINOv3 圖庫辨識和 NanoTrack v3 追蹤。
-NVIDIA 使用 Torch-TensorRT 執行 SAM3 與 Cat2Real，搭配 CPU KCF 追蹤。
+NVIDIA 預設使用 SAM3 與 Cat2Real，也可選擇 EfficientSAM3 與 Meta DINOv3。兩組都用 CPU KCF 追蹤。
 兩者共用 RGB-D 3D 框、ROS 2 和 HTTP/MJPEG 介面。
 
 要[更換 DINOv3 模型](applications/few_shot_detection/BUILD_GUIDE.md#更換-dinov3-模型)，請修改平台 YAML 的 `models.dinov3.model_id`，再執行該平台的下載與建置指令。
@@ -11,8 +11,8 @@ NVIDIA 使用 Torch-TensorRT 執行 SAM3 與 Cat2Real，搭配 CPU KCF 追蹤。
 | `./start.sh --setup` | 在 host 建置容器並安裝所選平台的 Python 環境 |
 | `./start.sh` | 啟動並進入容器 |
 | `./setup.sh [intel\|nvidia]` | 在容器內安裝環境。使用 `./setup.sh --env-only nvidia` 可略過 KCF 檢查 |
-| `./download_models.sh` | 下載 Intel 的 EfficientSAM3 IR、DINOv3 權重與 NanoTrack 模型 |
-| `./build_intel_models.sh` | 匯出 DINOv3 和 NanoTrack 的 FP16 OpenVINO IR |
+| `./build_intel_models.sh --download` | 在 Intel 容器下載並驗證 EfficientSAM3 IR，下載 DINOv3 與 NanoTrack 並匯出 FP16 OpenVINO IR |
+| `./build_nvidia_models.sh --profile standard\|efficient --download` | 在 NVIDIA 容器下載、建置並驗證所選的模型組合 |
 | `./run_camera.sh` | 發布 RGB-D 相機資料 |
 | `./run.sh` | 啟動 ROS 即時辨識、追蹤、3D 框與 Web |
 | `./infer.sh` | 單張影像推論並輸出 JSON |
@@ -39,6 +39,14 @@ NVIDIA 使用 Torch-TensorRT 執行 SAM3 與 Cat2Real，搭配 CPU KCF 追蹤。
 host 需安裝 Docker Compose v2。使用 GPU 時需安裝 Intel GPU 驅動並提供 `/dev/dri`。
 Intel 容器提供 ROS Jazzy 和 OpenCL，並在專案根目錄建立 `.venv`。
 
+如果已取得 Meta DINOv3 存取權並在主機匯出 `HF_TOKEN`，可一次完成環境安裝和模型建置。
+
+```bash
+./start.sh --platform intel --setup --profile efficient
+```
+
+也可以分階段安裝。省略 `--profile` 時，`--setup` 只安裝環境。
+
 ```bash
 # host
 ./start.sh --platform intel --setup
@@ -46,13 +54,13 @@ Intel 容器提供 ROS Jazzy 和 OpenCL，並在專案根目錄建立 `.venv`。
 
 # 容器內，需先取得 Meta DINOv3 的 Hugging Face 存取權
 .venv/bin/hf auth login
-./download_models.sh
-./build_intel_models.sh
+./build_intel_models.sh --download
 mkdir -p applications/few_shot_detection/data/gallery
 # 將參考圖依類別放入 data/gallery/<類別>/
 ./run.sh
 ```
 
+已有完整的本機權重時，用 `./build_intel_models.sh` 離線重建。單一模型的指令見[建置指南](applications/few_shot_detection/BUILD_GUIDE.md#intelopenvino-環境與模型)。
 預設使用 `config/platforms/intel-gpu.yaml`。沒有 GPU 時可在容器中明確選擇 CPU，
 執行 `./run.sh -p platform_config:=config/platforms/intel.yaml`。
 Intel 單張推論預設讀取 `config/native-intel.yaml`。若要用 CPU，將該檔的 `platform_config` 改成 `platforms/intel.yaml`。模型和裝置設定見[平台架構](docs/platform-architecture.md)。
@@ -108,16 +116,63 @@ ROS 節點負責非同步排程、topic 與發布；單張 CLI 重用所選平�
 
 本機複製的環境和 TensorRT engine 僅驗證於 NVIDIA Thor / ARM64；不同 GPU 必須重新建置模型。
 
+Jetson 主機需先安裝 Docker Compose v2 和 NVIDIA Container Toolkit。
+如果已設定 Toolkit，但 Docker 還沒載入 `nvidia` runtime，可用以下指令一次完成安裝。
+
 ```bash
 # Jetson host
-./start.sh --platform nvidia --setup
+./start.sh --platform nvidia --setup --restart-docker
 ./start.sh --platform nvidia
 # 容器內
 bash drivers/orbbec/build.sh
-applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --download
+# 模型建置請選用下方其中一組
 ```
 
-SAM3 下載需已取得 Hugging Face 存取權。詳細版本／模型建置請見
+`--restart-docker` 只在缺少 `nvidia` 時執行一次 `sudo systemctl restart docker`，
+**可能中斷主機上其他容器**。此選項僅適用於本機 systemd 管理的 Docker 預設 socket。
+腳本確認 runtime 可用後，才會建置 `few-shot-detection-kcf:local`、啟動 `isaac-ros` 並執行容器內的 `./setup.sh nvidia`。
+若映像已建好，直接重跑即可，無需刪除映像。
+
+若要自行安排重啟時間，或重啟後仍出現 `invalid runtime name: nvidia`，可在 Jetson 主機分階段執行。
+
+```bash
+# 首次註冊 runtime 時執行，已設定可略過
+sudo nvidia-ctk runtime configure --runtime=docker
+# 確認其他容器可以中斷後再重啟
+sudo systemctl restart docker
+./start.sh --platform nvidia --setup
+```
+
+不加 `--restart-docker` 時，腳本只檢查 runtime，不會重啟 Docker 或修改主機設定。
+
+### 選擇 NVIDIA 模型
+
+| `--profile` | 設定檔 | 偵測 | 圖庫辨識 |
+|---|---|---|---|
+| `standard`（預設） | [nvidia.yaml](applications/few_shot_detection/config/platforms/nvidia.yaml) | SAM3，TensorRT + PyTorch | Cat2Real，TensorRT FP32，384×384 |
+| `efficient` | [nvidia-efficient.yaml](applications/few_shot_detection/config/platforms/nvidia-efficient.yaml) | EfficientSAM3，OpenVINO CPU | `facebook/dinov3-vits16-pretrain-lvd1689m`，TensorRT FP32，512×512 |
+
+首次下載需先取得對應的 Hugging Face 存取權。若主機已匯出 `HF_TOKEN`，可在 Jetson 主機用一個指令完成環境安裝和模型建置。
+腳本只將該變數傳給容器內的模型建置程序。省略 `--profile` 的 `--setup` 只安裝環境。
+
+```bash
+./start.sh --platform nvidia --setup --restart-docker --profile efficient
+```
+
+也可分階段執行。以下指令在 NVIDIA 容器內執行，已有環境時可直接建置。舊環境先執行一次 `./setup.sh nvidia` 補上 OpenVINO。
+
+```bash
+applications/few_shot_detection/.venv/bin/hf auth login
+./build_nvidia_models.sh --profile efficient --download
+./run.sh --profile efficient
+# 單張推論
+./infer.sh --profile efficient --image /path/to/image.jpg --prompt person
+```
+
+改用原組合時，把建置和執行指令中的 `efficient` 換成 `standard`。兩組可並存，建置不會改寫啟動預設值。
+新組合沿用 Intel 的 EfficientSAM3 權重，偵測在 CPU 執行，辨識在 NVIDIA GPU 執行。建議依實際圖庫重新確認辨識門檻。
+
+詳細版本／模型建置請見
 [BUILD_GUIDE](applications/few_shot_detection/BUILD_GUIDE.md)。相機可用 `ORBBEC_SETUP=/path/to/install/setup.bash` 指定其他安裝。
 新機器需自行準備圖庫。pip 安裝入口：`python -m pip install -e packages/robotic_inference_sdk -e tools/rsctl -e applications/few_shot_detection`。
 

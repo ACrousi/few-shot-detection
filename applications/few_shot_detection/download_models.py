@@ -7,7 +7,7 @@ import shutil
 from dinov3_cases.runtime import ARTIFACTS
 from dinov3_cases.platforms.intel.artifacts import (
     SCHEMA, EFFICIENT_ID, EFFICIENT_REVISION,
-    EFFICIENT_VARIANT, EFFICIENT_FILES, digest,
+    EFFICIENT_VARIANT, EFFICIENT_FILES, digest, validate_efficient,
 )
 
 
@@ -16,9 +16,19 @@ def download_efficient(destination):
     from huggingface_hub import hf_hub_download
     destination.mkdir(parents=True, exist_ok=True)
     manifest = destination / 'manifest.json'
+    if manifest.is_file():
+        try:
+            validate_efficient(destination)
+        except (OSError, ValueError):
+            pass
+        else:
+            print(f'EfficientSAM3 cache hit: {destination}')
+            return
+    # Finish all network requests before replacing any files shared by both platforms.
+    files = {name: hf_hub_download(EFFICIENT_ID, f'{EFFICIENT_VARIANT}/{name}', revision=EFFICIENT_REVISION)
+             for name in EFFICIENT_FILES}
     manifest.unlink(missing_ok=True)
-    for name in EFFICIENT_FILES:
-        cached = hf_hub_download(EFFICIENT_ID, f'{EFFICIENT_VARIANT}/{name}', revision=EFFICIENT_REVISION)
+    for name, cached in files.items():
         shutil.copy2(cached, destination / name)
     data = dict(schema=SCHEMA, interface='efficient-sam3', weight_precision='int8_ptq_gpu',
                 model_id=EFFICIENT_ID, revision=EFFICIENT_REVISION, variant=EFFICIENT_VARIANT,

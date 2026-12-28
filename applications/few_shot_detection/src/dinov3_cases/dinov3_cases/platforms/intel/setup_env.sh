@@ -15,4 +15,4 @@ python_bin="${PYTHON_BIN:-python3.12}"
 "$venv_dir/bin/python" -I -c 'import torch; from transformers import AutoModel, AutoImageProcessor; assert torch.version.cuda is None, "OpenVINO export requires a CPU torch wheel"'
 "$venv_dir/bin/python" -I -c 'import openvino as ov; print("OpenVINO devices:", ov.Core().available_devices)'
 printf '%s\n' intel > "$venv_dir/few-shot-platform"
-echo "完整 Intel 應用依賴已安裝：$venv_dir；模型權重請另執行 ./download_models.sh。"
+echo "Intel 環境已安裝於 $venv_dir。首次建置請執行 ./build_intel_models.sh --download。"

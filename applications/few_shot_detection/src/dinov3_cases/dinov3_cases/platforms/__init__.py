@@ -14,15 +14,23 @@ if TYPE_CHECKING:
 
 
 DEFAULT_PLATFORM_CONFIG = "config/platforms/nvidia.yaml"
+INTEL_PROFILES = {"efficient": "config/platforms/intel-gpu.yaml"}
+NVIDIA_PROFILES = {
+    "standard": DEFAULT_PLATFORM_CONFIG,
+    "efficient": "config/platforms/nvidia-efficient.yaml",
+}
+MODEL_PROFILES = sorted(INTEL_PROFILES.keys() | NVIDIA_PROFILES.keys())
 
 
-def deployment_configs():
+def deployment_configs(profile=None):
     """Return the standalone settings and optional ROS override for this deployment."""
     platform = os.environ.get("APP_PLATFORM", "nvidia")
     if platform == "nvidia":
-        return PROJECT / "config/native.yaml", None
+        return PROJECT / "config/native.yaml", NVIDIA_PROFILES[profile] if profile else None
     if platform == "intel":
-        return PROJECT / "config/native-intel.yaml", "config/platforms/intel-gpu.yaml"
+        if profile and profile not in INTEL_PROFILES:
+            raise ValueError("Intel supports --profile efficient only")
+        return PROJECT / "config/native-intel.yaml", INTEL_PROFILES[profile or "efficient"]
     raise ValueError(f"Unknown APP_PLATFORM: {platform}")
 
 

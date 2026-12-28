@@ -51,11 +51,10 @@ models:
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target dinov3 --download
 
 # Intel，OpenVINO FP16 權重
-./download_models.sh --target dinov3
-./build_intel_models.sh --target dinov3
+./build_intel_models.sh --target dinov3 --download
 ```
 
-Intel CPU 請在下載和建置時都加上 `--config applications/few_shot_detection/config/platforms/intel.yaml`，啟動時使用 `./run.sh -p platform_config:=config/platforms/intel.yaml`。已有本機權重可省略下載步驟或 NVIDIA 的 `--download`。也可用 `--dinov3-source` 指定本機 HF 模型目錄。
+Intel CPU 建置時請加上 `--config applications/few_shot_detection/config/platforms/intel.yaml`，啟動時使用 `./run.sh -p platform_config:=config/platforms/intel.yaml`。兩個平台已有本機權重時都可省略 `--download`，也可用 `--dinov3-source` 指定本機 HF 模型目錄。
 
 兩個平台共用來源權重，分別輸出部署檔。預設組合保留舊路徑，其他組合由設定推導至 `artifacts/dinov3-models/`。建置會比對來源檔案雜湊、實際版本、模型規格、精度、批次、工具版本及產物雜湊。TensorRT 另比對 GPU 與 CUDA 資訊。命中快取時跳過轉換，可用 `--force` 強制重建。舊版產物仍可載入，首次使用新版建置會重新驗證並建立快取。
 
@@ -63,16 +62,21 @@ Intel CPU 請在下載和建置時都加上 `--config applications/few_shot_dete
 
 ## Intel／OpenVINO 環境與模型
 
-依 [Intel Linux 部署](../../README.md#intel-linux-部署) 建置容器與下載模型。
-`./download_models.sh` 下載已量化的 EfficientSAM3 IR、Meta DINOv3 權重和 NanoTrack v3 ONNX。
-`./build_intel_models.sh` 只需轉換 DINOv3 與 NanoTrack。後續可用 `--target` 更新單一模型。
+依 [Intel Linux 部署](../../README.md#intel-linux-部署) 建置容器，登入有 Meta DINOv3 存取權的 Hugging Face 帳號。
+Intel 預設使用 `efficient`。首次建置加上 `--download`，會下載並驗證預量化的 EfficientSAM3 IR，再將 NanoTrack v3 ONNX 和 DINOv3 權重轉成 OpenVINO FP16 IR。
 
 ```bash
-# 在容器內只更新 NanoTrack
-./download_models.sh --target nanotrack
-./build_intel_models.sh --target nanotrack
+# 在容器內首次建置全部模型
+./build_intel_models.sh --download
 ./verify.sh --hardware
+
+# 後續可只更新指定模型
+./build_intel_models.sh --target efficient-sam3 --download
+./build_intel_models.sh --target nanotrack --download
+./build_intel_models.sh --target dinov3 --download
 ```
+
+省略 `--download` 時只讀本機檔案。指定 `--dinov3-source` 或 `--nanotrack-source` 時，Intel 會採用該目錄並跳過對應的下載，其他模型仍依 `--download` 處理。
 
 Intel 的 `--hardware` 使用 GPU 設定檢查三組模型是否可載入。
 若已有 `artifacts/validation/person.jpg`，會額外執行單張推論並將結果寫入 `validation/intel-inference.json`。
@@ -95,13 +99,33 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 
 | 用途 | 模型與執行方式 | 本機位置 |
 | --- | --- | --- |
-| SAM3 vision | 官方 Torch-TensorRT FP16，1008×1008 | `artifacts/sam3/vision-fp16.ts` |
+| SAM3 vision | 官方 Torch-TensorRT FP16，1008×1008 | `artifacts/sam3/vision-fp16-native.ts` |
 | SAM3 文字與 bbox head | 官方 Transformers PyTorch FP16 | `artifacts/sam3/source/` |
 | Cat2Real | 官方 Torch-TensorRT FP32，384×384 | `artifacts/cat2real-dinov3-384/cat2real-fp32-batch8-trt.ts` |
 | Cat2Real processor／原始權重 | Transformers | `artifacts/cat2real-dinov3-384/source/` |
 | 商品圖庫 | 依資料夾名稱分類 | `data/gallery/` |
 
-SAM3 子程序與主程序共用 `.venv`，透過共享影格池傳遞 RGB。KCF 在主程序的 CPU 執行。
+預設 `standard` 的 SAM3 子程序與主程序共用 `.venv`，透過共享影格池傳遞 RGB。KCF 在主程序的 CPU 執行。
+
+### EfficientSAM3 與 Meta DINOv3
+
+在 NVIDIA 容器內，從專案根目錄執行。首次下載前請先取得 Meta DINOv3 的 Hugging Face 存取權並登入。
+
+```bash
+./build_nvidia_models.sh --profile efficient --download
+./build_nvidia_models.sh --profile efficient --validate-only
+./run.sh --profile efficient
+./infer.sh --profile efficient --image /path/to/image.jpg
+```
+
+建置時也能以 `--config applications/few_shot_detection/config/platforms/nvidia-efficient.yaml` 取代 `--profile efficient`。
+只更新其中一個模型時可加 `--target efficient-sam3` 或 `--target dinov3`。
+已有權重可省略 `--download`。選擇只對當次指令生效，兩組的 TensorRT 引擎分開儲存。
+
+- 偵測沿用 Intel 的 `artifacts/intel/efficient-sam3`。下載預量化 IR 後會驗證 manifest 並執行 CPU 測試推論，無須下載 `facebook/sam3`。
+- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 KCF。Intel 的 OpenVINO DINOv3 和 NanoTrack 不會加入這組建置。
+
+### SAM3 與 Cat2Real
 
 模型建置統一使用 `build_models.py`：
 
@@ -137,10 +161,10 @@ GPU ROI 透過 PyTorch CUDA 切片、置中白色補邊與雙線性縮放，輸�
 
 ```bash
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target dinov3 --max-batch-size 8
-applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target sam3 --artifact-suffix native
+applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target sam3 --artifact-suffix test
 ```
 
-驗證通過後寫入同名 `.json`，啟動時優先選用 `cat2real-fp32-batch8-trt.ts` 與 `vision-fp16-native.ts`。DINO 保持 FP32，支援 batch 1–8，僅合併本次影格已有的物件，不等待後續影格。設定 `max_batch_size: 1` 可使用單筆版本。TensorRT 引擎應在實際部署 GPU 上重新建置。
+驗證通過後寫入同名 `.json`。標準設定載入 `cat2real-fp32-batch8-trt.ts` 與 `vision-fp16-native.ts`。另加 `--artifact-suffix test` 的測試檔需在 YAML 指定才會載入。DINO 保持 FP32，支援 batch 1–8，僅合併本次影格已有的物件，不等待後續影格。設定 `max_batch_size: 1` 可使用單筆版本。TensorRT 引擎應在實際部署 GPU 上重新建置。
 
 疊圖統一走 CPU，發布 ROS Image 後由網頁 bridge 做背景 JPEG 轉換。GPU 前處理與 OpenCV/PIL 的插值可能有一個 RGB 灰階的差異，描述子與 SAM3 偵測框的數值驗證流程維持原樣。
 

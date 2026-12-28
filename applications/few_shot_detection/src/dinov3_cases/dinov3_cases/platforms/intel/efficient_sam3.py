@@ -58,7 +58,7 @@ class EfficientSam3Detector:
         self.tokenizer.enable_truncation(max_length=32)
         self.tokenizer.enable_padding(length=32, pad_id=0, pad_token='!')
         self.resolution = 1008
-        self.precision = f'EfficientSAM3 OpenVINO {runtime.device} encoders / CPU decoder / INT8 PTQ GPU (f32 hint)'
+        self.precision = f'EfficientSAM3 OpenVINO {runtime.device} encoders / CPU decoder / INT8 PTQ (f32 hint)'
         self.lock = threading.RLock()
         self.cache = OrderedDict()
         self.closed = False
@@ -83,7 +83,7 @@ class EfficientSam3Detector:
                min_area=0, containment_threshold=.95):
         with self.lock:
             if self.closed:
-                raise RuntimeError('Intel detector is closed')
+                raise RuntimeError('EfficientSAM3 detector is closed')
             labels = self.validate_prompt(prompt)
             if not isinstance(image, Image.Image):
                 image = Image.fromarray(image.pixels)

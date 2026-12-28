@@ -1,13 +1,15 @@
-"""Export NanoTrack v3 FP16 and DINOv3 recognition IRs; EfficientSAM3 INT8 PTQ IRs are downloaded ready to run."""
+"""Prepare EfficientSAM3 INT8 and export NanoTrack v3 and DINOv3 OpenVINO FP16 models."""
 import argparse
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from dinov3_cases.runtime import ARTIFACTS
-from dinov3_cases.platforms.intel.artifacts import SCHEMA, digest
-from dinov3_cases.platforms.dinov3 import settings
-from dinov3_cases.platforms.dino_build import describe, resolve_source, reusable
+from dinov3_cases.runtime import PROJECT
+from dinov3_cases.platforms import INTEL_PROFILES
+from dinov3_cases.platforms.intel.artifacts import SCHEMA, digest, validate_efficient
+from dinov3_cases.platforms.intel.pipeline import Pipeline
+from dinov3_cases.platforms.dino_build import describe, download, resolve_source, reusable
+from download_models import download_efficient, download_nanotrack
 
 
 def write_manifest(path, data, precision, *, validation_kind='inference-smoke'):
@@ -72,17 +74,37 @@ def build_nanotrack(source, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--target', choices=['all', 'dinov3', 'nanotrack'], default='all')
-    parser.add_argument('--dinov3-source', type=Path)
-    parser.add_argument('--nanotrack-source', type=Path, default=ARTIFACTS / 'intel/nanotrack/source')
-    parser.add_argument('--output', type=Path)
-    parser.add_argument('--config', type=Path, help='Intel platform YAML (default intel-gpu.yaml)')
+    parser.add_argument('--target', choices=['all', 'efficient-sam3', 'dinov3', 'nanotrack'], default='all')
+    parser.add_argument('--download', action='store_true', help='Download selected models before building')
+    parser.add_argument('--dinov3-source', type=Path, help='Use local HF weights instead of downloading DINOv3')
+    parser.add_argument('--nanotrack-source', type=Path, help='Use local ONNX files instead of downloading NanoTrack')
+    parser.add_argument('--output', type=Path, help='Override the Intel model output directory')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--profile', choices=INTEL_PROFILES, default='efficient')
+    selection.add_argument('--config', type=Path, help='Intel platform YAML (default intel-gpu.yaml)')
     parser.add_argument('--force', action='store_true', help='Rebuild DINOv3 even on a cache hit')
     args = parser.parse_args()
-    if args.target in ('all', 'nanotrack'):
-        build_nanotrack(args.nanotrack_source, (args.output or ARTIFACTS / 'intel') / 'nanotrack')
-    if args.target in ('all', 'dinov3'):
-        build_dino(settings('intel', args.config), args.dinov3_source, args.output, args.force)
+    # Resolve model directories against the same YAML used by ROS and single-image inference.
+    with Pipeline(args.config or PROJECT / INTEL_PROFILES[args.profile]) as pipeline:
+        models = pipeline.config['models']
+        if args.target in ('all', 'efficient-sam3'):
+            detector = (args.output / 'efficient-sam3' if args.output
+                        else Path(models['efficient_sam3']['directory']))
+            if args.download:
+                download_efficient(detector)
+            validate_efficient(detector)
+            print(f'EfficientSAM3 INT8 verified: {detector}')
+        if args.target in ('all', 'nanotrack'):
+            tracker = Path(models['nanotrack']['directory'])
+            destination = args.output / 'nanotrack' if args.output else tracker
+            source = args.nanotrack_source or tracker / 'source'
+            if args.download and not args.nanotrack_source:
+                download_nanotrack(source)
+            build_nanotrack(source, destination)
+        if args.target in ('all', 'dinov3'):
+            if args.download and not args.dinov3_source:
+                download(pipeline.dino)
+            build_dino(pipeline.dino, args.dinov3_source, args.output, args.force)
 
 
 if __name__ == '__main__':

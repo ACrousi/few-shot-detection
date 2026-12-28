@@ -1,5 +1,7 @@
 # NVIDIA deployment; Thor installations also use constraints-thor.txt.
 -r requirements-common.txt
+# CPU detector for the optional nvidia-efficient profile.
+openvino==2025.3.0
 open3d>=0.20,<0.21
 torch>=2.14,<2.15
 torchvision>=0.29,<0.30

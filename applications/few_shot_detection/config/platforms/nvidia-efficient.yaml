@@ -1,0 +1,16 @@
+# Use the same pinned OpenVINO detector as Intel, with TensorRT recognition and KCF.
+platform: nvidia
+pipeline: dinov3_cases.platforms.nvidia.pipeline
+models:
+  efficient_sam3:
+    directory: ../../artifacts/intel/efficient-sam3
+  dinov3:
+    model_id: facebook/dinov3-vits16-pretrain-lvd1689m
+    input_size: 512
+    precision: fp32
+    max_batch_size: 8
+operations:
+  roi: cuda
+execution:
+  sam3: inprocess
+  device: CPU
