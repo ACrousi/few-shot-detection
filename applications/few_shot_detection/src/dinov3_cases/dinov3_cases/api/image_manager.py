@@ -3,13 +3,18 @@
 import io
 import math
 import shutil
+import tempfile
 import threading
 import uuid
+import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file, render_template
 from PIL import Image, ImageDraw, ImageFont
+from werkzeug.exceptions import RequestEntityTooLarge
 
+from dinov3_cases.api.gallery_archive import MAX_ARCHIVE_BYTES, merge_gallery, stage_gallery
 from dinov3_cases.recognition.images import remove_background
 from dinov3_cases.recognition.gallery_files import group_path, image_path, load_image as load_rgba, gallery_groups, gallery_images, save_image
 
@@ -61,7 +66,7 @@ def register_image_manager(app, root, on_change=None, capture=None, capture_thre
     @app.get("/images")
     def manager_page():
         return render_template(
-            "images.html", home_label=app.config.get("IMAGE_MANAGER_HOME", "DINOv3 Home"),
+            "images.html", home_label=app.config.get("IMAGE_MANAGER_HOME", "Back to Recognition"),
             camera_enabled=capture is not None,
             camera_threshold=capture_threshold() if capture_threshold else 0.3
         )
@@ -81,6 +86,56 @@ def register_image_manager(app, root, on_change=None, capture=None, capture_thre
                     for p in gallery_images(folder)
                 ]
         return jsonify(cases=groups, images=images)
+
+    @app.get("/api/images/export.zip")
+    def export_images():
+        # Build on disk so the gallery need not fit in memory. The WSGI file
+        # wrapper closes the temporary file when the download ends.
+        output = tempfile.TemporaryFile()
+        try:
+            with mutation_lock, zipfile.ZipFile(
+                output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False
+            ) as archive:
+                for folder in gallery_groups(root):
+                    archive.write(folder, folder.name)
+                    for path in gallery_images(folder):
+                        # A backslash in a Unix filename can become a path separator on Windows.
+                        if "\\" not in path.name:
+                            archive.write(path, f"{folder.name}/{path.name}")
+
+            size = output.tell()
+            output.seek(0)
+            response = send_file(
+                output, mimetype="application/zip", as_attachment=True,
+                download_name=f"gallery-{datetime.now():%Y%m%d-%H%M%S}.zip",
+            )
+            response.content_length = size
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        except Exception:
+            output.close()
+            raise
+
+    @app.post("/api/images/import")
+    def import_images():
+        # Allow a full gallery plus multipart overhead only on this endpoint.
+        request.max_content_length = MAX_ARCHIVE_BYTES + 1024**2
+        try:
+            upload = request.files.get("archive")
+            if upload and upload.stream.seek(0, io.SEEK_END) > MAX_ARCHIVE_BYTES:
+                raise RequestEntityTooLarge()
+        except RequestEntityTooLarge:
+            return jsonify(error="The gallery ZIP must not exceed 2 GiB."), 413
+        if not upload:
+            raise ValueError("Choose an exported gallery ZIP.")
+        with tempfile.TemporaryDirectory(dir=root, prefix=".import-") as directory:
+            staging = Path(directory)
+            stage_gallery(upload.stream, staging)
+            with mutation_lock:
+                result, groups = merge_gallery(staging, root)
+                for group in sorted(groups):
+                    changed(group)
+        return jsonify(ok=True, **result)
 
     @app.get("/api/images/file/<group>/<filename>")
     def picture(group, filename):
@@ -187,7 +242,7 @@ def register_image_manager(app, root, on_change=None, capture=None, capture_thre
 def create_app(root):
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
-    app.config["IMAGE_MANAGER_HOME"] = "Image Manager Home"
+    app.config["IMAGE_MANAGER_HOME"] = "Image Library Home"
 
     @app.errorhandler(ValueError)
     def invalid(error):

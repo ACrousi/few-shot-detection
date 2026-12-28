@@ -35,6 +35,25 @@ def service(tmp_path):
     return app.test_client(), node
 
 
+def test_regular_controls_use_plain_language_and_diagnostics_start_closed(service):
+    client, _ = service
+    home = client.get("/").get_data(as_text=True)
+    manager = client.get("/images").get_data(as_text=True)
+    controls, diagnostics = home.split('<details id="diagnostics-panel">')
+    for term in ("DINO", "SAM3", "Lab gap", "ROS camera", "Case name", "Text prompt"):
+        assert term not in controls and term not in manager
+    for text in ("Objects to Detect", "Detection Threshold", "Matching Threshold", "Detection Area",
+                 '<details class="help" id="advanced-settings">', "Manage Image Library"):
+        assert text in controls
+    for text in ("Advanced Diagnostics", '<details id="system-panel">', "System Information",
+                 'id="model-timings"', 'id="detection-details"'):
+        assert text in diagnostics
+    for text in ("Back to Recognition", "Export Library", "Import Library", "Preview Detection",
+                 "Object Description", "Capture &amp; Save", "Remove Background", "Save Image"):
+        assert text in manager
+    assert client.get("/static/ui_messages.js").status_code == 200
+
+
 def test_current_pages_upload_reference_grid_and_source_switch(service):
     client, node = service
     home = client.get("/")
@@ -42,6 +61,11 @@ def test_current_pages_upload_reference_grid_and_source_switch(service):
     assert home.status_code == manager.status_code == 200
     assert b'href="/images"' in home.data
     assert b'href="/"' in manager.data
+    header = manager.data.split(b'</header>')[0]
+    assert b'action="/api/images/export.zip"' in header
+    assert b'id="export-images"' in header
+    assert b'id="import-zip"' in header
+    assert b'id="gallery-zip"' in header
     assert b'/image_annotated.mjpg' in home.data
     assert b'/image_annotated.mjpg' in manager.data
 
@@ -74,6 +98,22 @@ def test_current_pages_upload_reference_grid_and_source_switch(service):
     detections = client.get("/api/detections")
     assert detections.json == {"detections": []}
     assert detections.headers["X-Detection-Schema-Version"] == "1"
+
+
+def test_zip_import_refreshes_live_recognition_only_for_added_images(service):
+    import zipfile
+
+    client, node = service
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("label/a.png", picture().getvalue())
+        archive.writestr("label/b.png", picture("blue").getvalue())
+    for count in (2, 0):
+        response = client.post("/api/images/import", data={
+            "archive": (io.BytesIO(data.getvalue()), "gallery.zip"),
+        })
+        assert response.json["imported"] == count
+        assert node.generation == 1
 
 
 def test_invalid_upload_batch_does_not_publish_partial_gallery(service):

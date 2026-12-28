@@ -21,6 +21,7 @@ a {
 
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px
@@ -166,6 +167,11 @@ form,
   border-radius: 8px
 }
 
+.background-settings summary {
+  cursor: pointer;
+  color: #8ddcc4
+}
+
 .controls {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -182,7 +188,8 @@ form,
   color: #8ddcc4
 }
 
-#message.error {
+#message.error,
+#import-status.error {
   color: #ffb5b5
 }
 

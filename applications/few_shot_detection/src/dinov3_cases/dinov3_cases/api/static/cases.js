@@ -49,12 +49,45 @@ function measurementSummary(item) {
 
 async function refreshDetections() {
   const r = await fetch('/api/detections');
-  if (!r.ok) return;
+  if (!r.ok) throw Error('Unable to load results.');
   const data = await r.json();
   const list = el('recognition-list');
+  const diagnostics = el('detection-details');
   list.replaceChildren();
+  diagnostics.replaceChildren();
   for (const item of data.detections) {
     if (!item.label) continue;
+    const pending = item.reason === 'recognition_pending';
+    const unknown = item.label === 'unknown';
+    const result = document.createElement('div');
+    result.className = 'recognition-result';
+    const title = document.createElement('strong');
+    title.className = pending ? 'muted' : unknown ? 'unknown' : 'recognized';
+    title.textContent = pending ? 'Checking match…' : unknown ? 'Unknown Object' : item.label;
+    result.append(title);
+    function field(name, value) {
+      const cell = document.createElement('span');
+      const caption = document.createElement('small');
+      caption.textContent = name;
+      cell.append(caption, value);
+      result.append(cell);
+      return cell;
+    }
+    field('Object', item.detection_label || '—');
+    field('Detection Score', Number.isFinite(item.detection_score) ? item.detection_score.toFixed(2) : '—');
+    field('Image Similarity', Number.isFinite(item.score) ? item.score.toFixed(3) : '—');
+    const status = pending ? 'Comparing images…'
+      : item.reason === 'empty_gallery' ? 'Add reference images'
+      : item.reason === 'low_similarity' ? 'Insufficient similarity'
+      : unknown ? 'No match' : item.track_status ? 'Tracking' : 'Recognized';
+    const statusCell = field('Status', status);
+    if (unknown && !pending && item.candidate) {
+      const closest = document.createElement('small');
+      closest.textContent = 'Closest Match · ' + item.candidate;
+      statusCell.append(closest);
+    }
+    list.append(result);
+
     const row = document.createElement('p');
     row.textContent = (item.track_id == null ? '' : 'ID ' + item.track_id + ' · ') + item.label + ' · ' + item.detection_label + ' · det ' + (item.detection_score?.toFixed(2) ?? '—') + ' · DINO ' + (item.score == null ? '—' : item.score.toFixed(3)) + ' · ' + item.reason + (item.label === 'unknown' && item.candidate ? ' · closest match ' + item.candidate : '') + (item.margin == null ? '' : ' · Lab gap ' + item.margin.toFixed(3));
     if (item.track_status) {
@@ -65,23 +98,26 @@ async function refreshDetections() {
     }
     const details = measurementSummary(item);
     if (details) row.append(document.createElement('br'), details);
-    list.append(row);
+    diagnostics.append(row);
   }
 }
 async function refreshReferences(group, revision, stride) {
-  const key = JSON.stringify([group, revision, stride]);
+  const grid = el('reference-grid').checked;
+  const key = JSON.stringify([group, revision, stride, grid]);
   if (key === referenceKey) return;
   referenceKey = key;
   const version = ++referenceVersion;
   el('reference-gallery').replaceChildren();
-  el('reference-status').textContent = group ? 'Loading ' + group + ' reference images…' : 'Select a case to view its reference images.';
+  el('reference-status').textContent = group ? 'Loading ' + group + ' reference images…' : 'Select a label to view its reference images.';
   if (!group) return;
   try {
-    const r = await fetch('/api/references?case=' + encodeURIComponent(group));
+    const r = await fetch((grid ? '/api/references?case=' : '/api/images?case=') + encodeURIComponent(group));
     const d = await r.json();
     if (version !== referenceVersion) return;
     if (!r.ok) throw Error(d.error || r.statusText);
-    el('reference-status').textContent = d.case+' · ' + d.images.length + ' reference images · patch size ' + d.patch_size + ' × ' + d.patch_size + ' pixels';
+    el('reference-status').textContent = group + ' · ' + d.images.length +
+      (d.images.length === 1 ? ' reference image' : ' reference images') +
+      (grid ? ' · patch size ' + d.patch_size + ' × ' + d.patch_size + ' pixels' : '');
     for (const item of d.images) {
       const card = document.createElement('figure');
       card.className = 'reference-card';
@@ -89,27 +125,30 @@ async function refreshReferences(group, revision, stride) {
       caption.textContent = item.name;
       if (item.error) {
         const error = document.createElement('p');
-        error.textContent = item.error;
+        error.textContent = userMessage(item.error);
         card.append(error);
       } else {
         const image = document.createElement('img');
         image.loading = 'lazy';
-        image.alt = item.name + ' patch grid';
-        image.src = '/api/references/grid/' + encodeURIComponent(group) + '/' + encodeURIComponent(item.name) + '?v=' + encodeURIComponent(item.version);
+        image.alt = item.name + (grid ? ' patch grid' : '');
+        image.src = (grid ? '/api/references/grid/' : '/api/images/file/') +
+          encodeURIComponent(group) + '/' + encodeURIComponent(item.name) + '?v=' + encodeURIComponent(item.version ?? revision);
         image.onerror = () => {
-          if (version === referenceVersion) caption.textContent += ' · Failed to load patch grid';
+          if (version === referenceVersion) caption.textContent += ' · Unable to load image';
         };
         card.append(image);
-        const details = document.createElement('p');
-        details.textContent = 'Original ' + item.original_size.join(' × ') + ' → model input ' + item.size.join(' × ') + ' · ' + item.rows + ' rows × ' + item.columns + ' columns (' + item.rows * item.columns + ' patches)';
-        card.append(details);
+        if (grid) {
+          const details = document.createElement('p');
+          details.textContent = 'Original ' + item.original_size.join(' × ') + ' → model input ' + item.size.join(' × ') + ' · ' + item.rows + ' rows × ' + item.columns + ' columns (' + item.rows * item.columns + ' patches)';
+          card.append(details);
+        }
       }
       card.append(caption);
       el('reference-gallery').append(card);
     }
   } catch (e) {
     if (version === referenceVersion) {
-      el('reference-status').textContent = e.message;
+      el('reference-status').textContent = userMessage(e.message);
       referenceKey = '';
     }
   }
@@ -126,7 +165,7 @@ async function send(url, options) {
     if (!r.ok) throw Error(d.error || r.statusText);
     await refresh();
   } catch (e) {
-    el('error').textContent = e.message;
+    el('error').textContent = userMessage(e.message);
   }
 }
 el('upload').onsubmit = e => {
@@ -162,12 +201,34 @@ el('camera').onclick = () => {
     body: f
   });
 };
-async function refresh() {
-  const r = await fetch('/api/status');
-  const d = await r.json();
-  updateGrounding(d);
-  sam3Region.update(d.sam3_roi, d.source);
-  sam3Intervals.update(d.sam3_inference_events);
+function recognitionStatus(d) {
+  const status = d.status || '';
+  if (/^Model load failed|^Error:/i.test(status)) return 'Recognition failed. Check System Information for details.';
+  if (/^Loading/i.test(status)) return 'Starting recognition…';
+  if (d.video_error) return 'Image unavailable. Check System Information for details.';
+  if (d.source === 'camera' && !d.camera_connected) return 'Waiting for a camera image…';
+  if (/^Building reference/.test(status)) return 'Updating the image library…';
+  if (/Waiting for target image/.test(status)) return 'Waiting for an image…';
+  if (/region applied/.test(status)) return 'Detection area applied. Checking for objects…';
+  if (/^Settings applied/.test(status)) return 'Settings applied. Checking for objects…';
+  if (!d.overlay_ready) return 'Preparing recognition…';
+  return d.source === 'upload' ? 'Image processed' : 'Recognition active';
+}
+
+function updateSystemInfo(d) {
+  el('system-models').textContent = [
+    d.platform, d.device, d.backend_description, d.grounding_model_id, d.model_id, d.tracker_backend
+  ].filter(Boolean).join(' · ');
+  el('system-camera').textContent = [
+    d.camera_topic, d.video_error, Number.isFinite(d.camera_fps) ? d.camera_fps.toFixed(1) + ' input FPS' : ''
+  ].filter(Boolean).join(' · ');
+  el('system-status').textContent = d.status + ' | source: ' + d.source +
+    (d.overlay_age == null ? '' : ' | result age: ' + d.overlay_age.toFixed(1) + 's');
+  if (d.performance?.result_fps) {
+    const latency = d.performance.callback_to_result_ms;
+    el('system-status').textContent += ' | ' + d.performance.result_fps.toFixed(1) +
+      ' processed RGB FPS (3s avg) | callback→result ' + (latency == null ? '—' : latency.toFixed(0) + ' ms');
+  }
   el('model-timings').textContent = [
     [d.tracker_backend + '_ms', 'Tracking'], ['dinov3_ms', 'DINOv3 recognition'], ['sam3_ms', 'SAM3 detection']
   ].map(([key, label]) => {
@@ -175,19 +236,31 @@ async function refresh() {
     const duration = Number.isFinite(timing) ? timing.toFixed(1) + ' ms' : '—';
     return label + ': ' + duration;
   }).join(' | ');
-  el('status').textContent = d.status + ' | source: ' + d.source + (d.overlay_age === null ? '' : ' | result age: ' + d.overlay_age.toFixed(1) + 's');
-  el('camera-status').textContent = d.video_error || (d.camera_connected ? 'Live · ' + d.camera_topic : 'No recent camera frames · ' + d.camera_topic + ' · start the Orbbec driver');
-  if (d.camera_connected && Number.isFinite(d.camera_fps)) el('camera-status').textContent += ' · ' + d.camera_fps.toFixed(1) + ' input FPS';
-  el('overlay').style.opacity = d.source === 'upload' || d.camera_connected ? '1' : '0.3';
+}
+
+async function refresh() {
+  const r = await fetch('/api/status');
+  if (!r.ok) throw Error('Unable to load system status.');
+  const d = await r.json();
+  updateGrounding(d);
+  sam3Region.update(d.sam3_roi, d.source);
+  sam3Intervals.update(d.sam3_inference_events);
+  updateSystemInfo(d);
+  const uploaded = d.source === 'upload';
+  el('live-title').textContent = uploaded ? 'Uploaded Image' : 'Live View';
+  el('camera-status').textContent = uploaded ? 'Using uploaded image' :
+    d.camera_connected ? 'Camera connected' : 'Check camera connection';
+  el('camera-status').className = uploaded || d.camera_connected ? 'recognized' : 'warning';
+  el('status').textContent = recognitionStatus(d);
+  el('overlay').style.opacity = uploaded || d.camera_connected ? '1' : '0.3';
   const s = el('cases');
   if (JSON.stringify(d.cases) !== s.dataset.list) {
     const value = s.value || d.selected;
-    s.replaceChildren(new Option('Select case', ''), ...d.cases.map(c => new Option(c, c)));
+    s.replaceChildren(new Option('Select a label', ''), ...d.cases.map(c => new Option(c, c)));
     s.value = value;
     s.dataset.list = JSON.stringify(d.cases);
   }
   refreshReferences(s.value || d.selected, d.reference_revision, d.reference_stride);
-  if (d.performance && d.performance.result_fps) el('status').textContent += ' | ' + d.performance.result_fps.toFixed(1) + ' processed RGB FPS (3s avg) | callback→result ' + (d.performance.callback_to_result_ms === null ? '—' : d.performance.callback_to_result_ms.toFixed(0) + ' ms');
 }
 
 const objectHelp = {
@@ -239,7 +312,7 @@ async function refreshObjects() {
     if (!data.objects.length) {
       clearObjectUrls();
       el('object-gallery').replaceChildren();
-      el('object-status').textContent = 'No object results yet. Provide a target image and check the text prompt and detection threshold.';
+      el('object-status').textContent = 'No objects detected. Check the image, object names and detection threshold.';
       objectKey = key;
       return;
     }
@@ -322,7 +395,10 @@ async function poll() {
     await refresh();
     await refreshDetections();
   } catch (e) {
-    el('status').textContent = 'Connection lost: ' + e.message;
+    el('camera-status').textContent = 'Connection lost';
+    el('camera-status').className = 'warning';
+    el('status').textContent = 'Reconnecting…';
+    el('system-status').textContent = e.message;
   }
   setTimeout(poll, 250);
 }

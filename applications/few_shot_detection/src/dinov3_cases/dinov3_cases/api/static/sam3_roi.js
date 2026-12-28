@@ -51,10 +51,10 @@
     }
     const bounds = regionBounds(state.native_size, region);
     const enabled = region.width !== 0 || region.height !== 0;
-    status.textContent = 'Camera ' + state.native_size.join(' × ') + ' px · region ' +
+    status.textContent = 'Camera ' + state.native_size.join(' × ') + ' px · detection area ' +
       (bounds[2] - bounds[0]) + ' × ' + (bounds[3] - bounds[1]) + ' px at (' +
-      bounds[0] + ', ' + bounds[1] + ')' + (dirty ? ' · preview draft (not applied)' : ' · applied') +
-      (enabled ? '' : ' · filtering disabled') + (source === 'camera' ? '' : ' · camera source only');
+      bounds[0] + ', ' + bounds[1] + ')' + (dirty ? ' · preview only' : ' · applied') +
+      (enabled ? '' : ' · full frame') + (source === 'camera' ? '' : ' · camera source only');
     if (!toggle.checked || source !== 'camera' || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) return;
     const rect = previewRect(bounds, state.native_size, [video.clientWidth, video.clientHeight],
       [video.naturalWidth || 960, video.naturalHeight || 540]);
@@ -89,7 +89,7 @@
       state = data;
       dirty = false;
     } catch (error) {
-      document.getElementById('error').textContent = error.message;
+      document.getElementById('error').textContent = userMessage(error.message);
     } finally {
       saving = false;
       for (const input of form.elements) input.disabled = false;

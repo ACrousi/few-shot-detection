@@ -12,7 +12,8 @@ test('zero size, automatic center, explicit zero center and clipped regions', ()
 
 test('4:3 native camera mapped through stretched 960x540 stream and letterboxing', () => {
   const rect = previewRect([400, 300, 1200, 900], [1600, 1200], [1000, 700], [960, 540]);
-  assert.deepEqual(rect, {left: 250, top: 209.375, width: 500, height: 281.25});
+  const expected = {left: 250, top: 209.375, width: 500, height: 281.25};
+  for (const key of Object.keys(expected)) assert.ok(Math.abs(rect[key] - expected[key]) < 1e-9, key);
 });
 
 test('pillarboxing and responsive resize keep the ROI on video content', () => {

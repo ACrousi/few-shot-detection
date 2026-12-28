@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DINOv3 Cases</title>
+<title>Object Recognition</title>
 <link rel="stylesheet" href="/static/cases.css">
 </head>
 <body>
@@ -11,13 +11,13 @@
 <header class="page-header">
 <div>
 <h1>Object Recognition</h1>
-<p id="pipeline-help">SAM3 detection · DINOv3 + Lab reference matching</p>
+<p id="pipeline-help">Real-time object detection and recognition</p>
 </div>
-<a href="/images">Manage reference images ↗</a>
+<a href="/images">Manage Image Library ↗</a>
 </header>
 <div class="workspace">
 <section class="live-panel" aria-labelledby="live-title">
-<div class="panel-heading"><h2 id="live-title">Live view</h2><span class="legend"><span class="recognized">●</span> Recognized <span class="unknown">●</span> Unknown</span></div>
+<div class="panel-heading"><h2 id="live-title">Live View</h2><span class="legend"><span class="recognized">●</span> Recognized <span class="unknown">●</span> Unknown</span></div>
 <div class="live-video">
 <img id="overlay" data-live-image src="/image_annotated.mjpg" alt="Live annotated image">
 <div id="roi-preview" hidden aria-hidden="true"></div>
@@ -25,82 +25,87 @@
 <div class="live-status">
 <p id="camera-status">Waiting for camera…</p>
 <p id="status">Connecting…</p>
-<p id="model-timings" aria-live="off" title="Wall time: Live tracker update; DINOv3 gallery refresh, batch recognition and diagnostics; SAM3 worker detection. Stages run asynchronously.">Tracking — · DINOv3 — · SAM3 —</p>
 </div>
 <p id="error" role="alert"></p>
-<div class="panel-heading"><h3>Recognition results</h3></div>
+<div class="panel-heading"><h3>Recognition Results</h3></div>
 <div id="recognition-list"></div>
 <details class="help">
-<summary>Scores and bounding boxes</summary>
-<p id="bbox-help" role="status">{% if bbox_mode == '3d' %}Showing projected 3D bounding box wireframes. Valid synchronized depth is required.{% else %}Showing original 2D bounding boxes.{% endif %}</p>
-<p>det: last SAM3 detection score. DINO: reference similarity, not recognition probability. Eligible references pass the DINO threshold; the highest Lab similarity determines the product. No eligible reference means unknown.</p>
-<p>Confirmed tracks have SAM3 support; coasting tracks use the platform tracker between detections. SAM3 refreshes matched tracks; unmatched objects remain while tracking is valid.</p>
+<summary>How to read the results</summary>
+<p>Detection Score shows how well an object matches your description. Image Similarity compares it with a reference image. These scores are not probabilities.</p>
+<p>The system checks image similarity first, then uses color to choose among qualifying matches. If none qualify, the object appears as unknown.</p>
+<p id="bbox-help">{% if bbox_mode == '3d' %}Showing projected 3D boxes when depth data is available.{% else %}Showing original 2D boxes around detected objects.{% endif %}</p>
 </details>
 </section>
 <section id="grounding-section" class="settings-panel" aria-labelledby="settings-title">
-<h2 id="settings-title">Recognition settings</h2>
+<h2 id="settings-title">Recognition Settings</h2>
 <form id="grounding-form" class="settings-form">
-<label>Text prompt<input id="prompt" name="prompt" required maxlength="1000" aria-describedby="prompt-help" placeholder="medicine bottle, medicine box"></label>
-<small id="prompt-help">1–4 class names, separated by commas.</small>
-<label>SAM3 detection interval (seconds)<input name="detection_interval" type="number" min="0" step="any" required aria-describedby="interval-help"></label>
-<small id="interval-help">0 = detect whenever idle on a new frame. Tracking stays enabled at every interval; one background job runs at a time.</small>
+<label>Objects to Detect<input id="prompt" name="prompt" required maxlength="1000" aria-describedby="prompt-help" placeholder="medicine bottle, medicine box"></label>
+<small id="prompt-help">Enter 1–4 object names separated by commas.</small>
 <div class="thresholds">
-<label>Detection threshold<input name="box_threshold" type="number" min="0" max="1" step="0.01" required></label>
-<label>DINO threshold<input name="recognition_threshold" type="number" min="0" max="1" step="0.01" required></label>
+<label>Detection Threshold<input name="box_threshold" type="number" min="0" max="1" step="0.01" required></label>
+<label>Matching Threshold<input name="recognition_threshold" type="number" min="0" max="1" step="0.01" required></label>
 </div>
+<small>Lower the detection threshold to find more objects. Raise the matching threshold to require a closer match to a reference image.</small>
+<details class="help" id="advanced-settings">
+<summary>Advanced Settings</summary>
+<label>Detection Interval (seconds)<input name="detection_interval" type="number" min="0" step="any" required aria-describedby="interval-help"></label>
+<small id="interval-help">Set to 0 to check new frames as often as possible. Tracking continues between checks.</small>
+</details>
 <input name="margin" type="hidden">
-<button>Apply settings</button>
+<button>Apply Settings</button>
 </form>
-<details class="help" id="roi-panel"><summary>SAM3 region</summary>
+<details class="help" id="roi-panel"><summary>Detection Area</summary>
 <form id="roi-form" class="settings-form">
-<div class="roi-actions"><button id="roi-reset" type="button" class="secondary">Reset region</button></div>
+<div class="roi-actions"><button id="roi-reset" type="button" class="secondary">Reset Area</button></div>
 <div class="thresholds">
 <label>Width (camera px)<input name="width" type="number" min="0" step="1" value="0" required></label>
 <label>Height (camera px)<input name="height" type="number" min="0" step="1" value="0" required></label>
 <label>Center X (camera px)<input name="center_x" type="number" min="-1" step="1" value="-1" required></label>
 <label>Center Y (camera px)<input name="center_y" type="number" min="-1" step="1" value="-1" required></label>
 </div>
-<small>Original camera pixels. 0 width/height keeps that full axis; both 0 disables filtering. Center −1 uses the image midpoint. Boxes must be entirely inside the region.</small>
-<button type="submit" class="secondary">Apply region</button>
+<small>Set width or height to 0 to use the full width or height. Set a center coordinate to −1 to center the area automatically.</small>
+<button type="submit" class="secondary">Apply Area</button>
 </form>
-<label class="checkbox-label"><input id="roi-preview-enabled" type="checkbox">Preview crop area</label>
+<label class="checkbox-label"><input id="roi-preview-enabled" type="checkbox">Preview detection area</label>
 <p id="roi-status" role="status"></p>
-<small>The translucent frame previews these fields; Apply region updates filtering. Reset region restores the full camera area and applies immediately. Full camera image and bbox coordinates are preserved. Live changes reset on restart.</small>
+<small>Only objects fully inside the area are detected. Reset Area immediately restores the full camera view. Changes last until restart.</small>
 </details>
 <div class="source-controls">
-<h3>Image source</h3>
-<button id="camera" type="button" class="secondary">Use ROS camera</button>
+<h3>Image Source</h3>
+<button id="camera" type="button" class="secondary">Use Camera</button>
 <form id="target">
-<label>Or upload a target<input name="image" type="file" accept="image/*" required></label>
-<button class="secondary">Use uploaded target</button>
+<label>Or upload an image<input name="image" type="file" accept="image/*" required></label>
+<button class="secondary">Use Uploaded Image</button>
 </form>
 </div>
 </section>
 </div>
 <section class="disclosure-section">
 <details id="reference-panel">
-<summary>Reference library <span class="summary-note">Upload and preview product images</span></summary>
+<summary>Image Library <span class="summary-note">Upload and preview reference images</span></summary>
 <div class="section-content">
-<p class="muted">One case per product. Add close-up photos from multiple angles; recognition uses all cases.</p>
+<p class="muted">Use one label per product and add close-ups from several angles. Recognition uses all labels, even when you preview just one.</p>
 <form id="upload" class="toolbar">
-<input name="case" aria-label="Case name" placeholder="Case name, e.g. medicine_01" required pattern="[A-Za-z0-9_-]{1,80}">
+<input name="case" aria-label="Label" placeholder="Label, e.g. medicine_01" required pattern="[A-Za-z0-9_-]{1,80}">
 <input name="images" aria-label="Reference images" type="file" accept="image/*" multiple required>
-<button>Add images</button>
+<button>Add Images</button>
 </form>
 <div class="toolbar">
-<select id="cases" aria-label="Reference case"><option value="">Select case</option></select>
-<button id="select" class="secondary" type="button">View gallery</button>
+<select id="cases" aria-label="Reference label"><option value="">Select a label</option></select>
+<button id="select" class="secondary" type="button">View Images</button>
 </div>
-<p id="reference-status" role="status">Select a case to view its reference images.</p>
-<details class="help"><summary>Patch grid</summary><p>Yellow lines show the model input patches. The preview shows the {{ input_size }}×{{ input_size }} image used by the selected model. Selecting a case changes only the reference preview.</p></details>
+<p id="reference-status" role="status">Select a label to view its reference images.</p>
 <div id="reference-gallery" class="reference-gallery"></div>
 </div>
 </details>
 </section>
 <section id="object-section" class="disclosure-section">
 <details id="diagnostics-panel">
-<summary>Object diagnostics <span class="summary-note">Heatmaps, crops and inference timing</span></summary>
+<summary>Advanced Diagnostics <span class="summary-note">Inspect matches and tracking details</span></summary>
 <div class="section-content">
+<div id="detection-details"></div>
+<label class="checkbox-label"><input id="reference-grid" type="checkbox">Show patch grid in Image Library</label>
+<small>Yellow lines mark patches in the {{ input_size }}×{{ input_size }} model input.</small>
 <div class="diagnostic-controls">
 <label class="checkbox-label"><input id="object-enabled" type="checkbox">Enable diagnostic images <small>(adds processing load)</small></label>
 <label>Compare reference<select id="object-reference"><option value="">Automatic best reference</option></select></label>
@@ -135,7 +140,19 @@
 </div>
 </details>
 </section>
+<section class="disclosure-section">
+<details id="system-panel">
+<summary>System Information <span class="summary-note">Hardware, models and performance</span></summary>
+<div class="section-content">
+<p id="system-models"></p>
+<p id="system-camera"></p>
+<p id="system-status"></p>
+<p id="model-timings" title="Tracking, recognition and detection run asynchronously.">Waiting for timing data…</p>
+</div>
+</details>
+</section>
 </main>
+<script src="/static/ui_messages.js"></script>
 <script src="/static/sam3_intervals.js"></script>
 <script src="/static/sam3_roi.js"></script>
 <script src="/static/cases.js"></script>

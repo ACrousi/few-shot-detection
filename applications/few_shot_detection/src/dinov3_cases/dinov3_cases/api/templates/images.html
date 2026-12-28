@@ -3,20 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Image Manager · HSV Background Removal</title>
+<title>Image Library</title>
 <link rel="stylesheet" href="/static/images.css">
 </head>
 <body>
 <main>
 <header>
 <div>
-<h1>Image Manager · HSV Background Removal</h1>
-<p class="muted">Organize images by label, click to sample the background, and create a transparent PNG.</p>
+<h1>Image Library</h1>
+<p class="muted">Organize reference images by label and remove backgrounds.</p>
 </div>
+<form action="{{ url_for('export_images') }}" method="get">
+<button id="export-images" type="submit" disabled>Export Library</button>
+<button id="import-zip" type="button" aria-describedby="import-status">Import Library</button>
+<input type="file" id="gallery-zip" accept=".zip,application/zip" hidden>
 <a href="/">{{ home_label }}</a>
+</form>
 </header>
+<p id="import-status" class="muted" role="status">Export all labels as a ZIP or import a ZIP to merge them. Existing files with the same label and name are skipped.</p>
 <section>
-<h2>Import Images</h2>
+<h2>Upload Images</h2>
 <form id="upload">
 <input name="case" id="upload-case" aria-label="Upload label" placeholder="Label, e.g. medicine_01" required pattern="[A-Za-z0-9_-]{1,80}" list="case-list">
 <input name="images" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" multiple required>
@@ -30,8 +36,8 @@
 </section>
 {% if camera_enabled %}
 <section id="camera-section">
-<h2>Capture Bounding Box Images from Camera</h2>
-<p class="muted">Create or select a label, then enter a prompt. Capture sends the current frame to SAM3 and saves each bounding box as a cropped PNG under that label, ready for background removal.</p>
+<h2>Capture Objects from Camera</h2>
+<p class="muted">Create or select a label, describe the object, then preview what the camera detects.</p>
 <form id="camera-label-form">
 <input id="camera-label" aria-label="Camera image label" placeholder="Label, e.g. medicine_01" required pattern="[A-Za-z0-9_-]{1,80}" list="case-list">
 <button id="camera-create">Create / Select Label</button>
@@ -39,19 +45,19 @@
 </form>
 <p id="camera-label-status" class="muted">No label selected</p>
 <div class="camera-detection-controls">
-<label>SAM3 prompt <input id="camera-prompt" type="text" placeholder="Enter an object description" autocomplete="off"></label>
-<label>SAM3 score threshold: <output id="camera-threshold-out" for="camera-threshold">{{ camera_threshold }}</output>
+<label>Object Description <input id="camera-prompt" type="text" placeholder="e.g. medicine bottle" maxlength="1000" autocomplete="off"></label>
+<label>Detection Threshold <output id="camera-threshold-out" for="camera-threshold">{{ camera_threshold }}</output>
 <input id="camera-threshold" type="range" min="0" max="1" step="0.01" value="{{ camera_threshold }}">
 </label>
 </div>
 <div class="imagebox"><img id="camera-live" data-live-image src="/image_annotated.mjpg" alt="Live annotated image"></div>
-<div class="toolbar"><button id="camera-bbox-preview">Preview Bounding Boxes</button><span id="camera-bbox-status" role="status">Enter a prompt to preview.</span></div>
-<div class="imagebox"><img id="camera-bbox-image" hidden alt="SAM3 bounding box preview"></div>
-<p class="muted">The preview shows the frame captured when you click the button. Saving captures a new frame.</p>
+<div class="toolbar"><button id="camera-bbox-preview">Preview Detection</button><span id="camera-bbox-status" role="status">Describe the object to preview detection.</span></div>
+<div class="imagebox"><img id="camera-bbox-image" hidden alt="Preview of detected objects"></div>
+<p class="muted">The preview is a snapshot. Capture &amp; Save takes a new photo.</p>
 <p id="camera-status" role="status">Checking camera status…</p>
-<button id="camera-capture" aria-describedby="camera-capture-help">Capture and Save Bounding Box Images</button>
+<button id="camera-capture" aria-describedby="camera-capture-help">Capture &amp; Save</button>
 <p id="camera-capture-help" role="status">Create or select a label first.</p>
-<p><small>Each bounding box is saved as a separate image. Make sure all objects in the frame belong to the selected label. No images are saved if nothing is detected.</small></p>
+<p><small>Each detected object is saved as a separate PNG. Make sure all detected objects belong to the selected label.</small></p>
 </section>
 {% endif %}
 <p id="message" role="status" aria-live="polite">
@@ -71,8 +77,8 @@
 </div>
 </section>
 <section>
-<h2>Click to Sample Background Color</h2>
-<p id="filename" class="muted">Select an image from the gallery first.</p>
+<h2>Remove Background</h2>
+<p id="filename" class="muted">Select a reference image to get started.</p>
 <div class="views">
 <div class="view">
 <p>Original · Click the Background</p>
@@ -82,7 +88,7 @@
 </div>
 </div>
 <div class="view">
-<p>Background Removal Preview · Checkerboard Indicates Transparency</p>
+<p>Preview · Checkered areas are transparent</p>
 <div class="imagebox checker">
 <img id="preview" hidden alt="Transparent background preview">
 </div>
@@ -92,16 +98,18 @@
 <span id="sample">
 </span> <span id="sample-text">No background color selected</span>
 </p>
+<details class="background-settings">
+<summary>Adjust Background Removal</summary>
 <div class="controls">
-<label>H Hue tolerance: <output id="hue-out">15</output>°<input id="hue" type="range" min="0" max="180" value="15">
+<label>Hue tolerance <output id="hue-out">15</output>°<input id="hue" type="range" min="0" max="180" value="15">
 </label>
-<label>S Saturation tolerance: <output id="saturation-out">50</output>
+<label>Saturation tolerance <output id="saturation-out">50</output>
 <input id="saturation" type="range" min="0" max="255" value="50">
 </label>
-<label>V Brightness tolerance: <output id="value-out">50</output>
+<label>Brightness tolerance <output id="value-out">50</output>
 <input id="value" type="range" min="0" max="255" value="50">
 </label>
-<label>Edge feathering: <output id="feather-out">0</output> px<input id="feather" type="range" min="0" max="10" step="0.5" value="0">
+<label>Edge softness <output id="feather-out">0</output> px<input id="feather" type="range" min="0" max="10" step="0.5" value="0">
 </label>
 </div>
 <label>
@@ -109,16 +117,18 @@
 <p>
 <small>Uncheck to remove similar colors throughout the image. Lower the tolerance if the object and background have similar colors. To remove disconnected regions, save the result and sample another region.</small>
 </p>
+</details>
 <label>Label for the new image <input id="target-case" placeholder="Defaults to the original image label" pattern="[A-Za-z0-9_-]{1,80}" list="case-list">
 </label>
 <div class="toolbar">
-<button id="save" disabled>Save New Transparent PNG</button>
+<button id="save" disabled>Save Image</button>
 <a id="download" hidden download="cutout.png">Download Preview</a>
 <button id="delete" class="danger" disabled>Delete This Image</button>
 </div>
 </section>
 </div>
 </main>
+<script src="/static/ui_messages.js"></script>
 <script src="/static/images.js">
 </script>
 <script src="/static/image_stream.js"></script>

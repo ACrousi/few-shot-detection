@@ -71,6 +71,8 @@ cd /workspaces/few-shot-detection
 ```
 
 開啟 http://127.0.0.1:8090 。首頁可切換相機／上傳影像，`/images` 管理各類別參考圖。
+點選頁面上方的 **Export Library**，即可下載所有標籤資料夾和圖庫圖片，包含空資料夾，無需先選取標籤。
+點選旁邊的 **Import Library** 並選取匯出的 ZIP 即可合併圖庫。同一標籤下的同名檔案會跳過，既有圖片不會被覆蓋。匯入上限為 2 GiB、解壓後 2 GiB、共 50,000 個檔案與資料夾。
 網頁的即時調整不會寫回設定檔。按 Ctrl-C 停止各程序。
 既有 ROS node/package 名稱與 `/medicine_recognition/*` topics 保留，以相容原使用端。
 若與其他實例並行，請給相機及推論相同且獨立的 `ROS_DOMAIN_ID`，並以 `./run.sh -p port:=8091` 選擇不同 HTTP port。

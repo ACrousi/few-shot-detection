@@ -31,14 +31,14 @@ if (el('camera-section') && !el('camera-delete-label')) {
 if (el('camera-section') && !el('camera-bbox-preview')) {
   const button = document.createElement('button');
   button.id = 'camera-bbox-preview';
-  button.textContent = 'Preview Bounding Boxes';
+  button.textContent = 'Preview Detection';
   const status = document.createElement('p');
   status.id = 'camera-bbox-status';
-  status.textContent = 'Enter a prompt to preview. The preview is a snapshot; saving captures a new frame.';
+  status.textContent = 'Describe the object to preview detection. Saving takes a new photo.';
   status.setAttribute('role', 'status');
   const image = document.createElement('img');
   image.id = 'camera-bbox-image';
-  image.alt = 'SAM3 bounding box preview';
+  image.alt = 'Preview of detected objects';
   image.hidden = true;
   el('camera-status').after(button, status, image);
 }
@@ -51,7 +51,7 @@ async function api(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw Error(data.error || 'Request failed: ' + response.status);
+    throw Error(userMessage(data.error || 'Request failed: ' + response.status));
   }
   return response;
 }
@@ -64,6 +64,8 @@ function buttons() {
   el('save').disabled = busy || !selected || !point || !previewUrl;
   el('delete').disabled = busy || !selected;
   el('upload-button').disabled = busy;
+  if (el('export-images')) el('export-images').disabled = busy || !knownLabels.size;
+  if (el('import-zip')) el('import-zip').disabled = busy;
   if (el('camera-section')) {
     // Keep validation actionable; a disabled button cannot explain what is missing.
     el('camera-capture').disabled = busy;
@@ -73,7 +75,7 @@ function buttons() {
     el('camera-label').disabled = busy;
     el('camera-prompt').disabled = busy;
     if (el('camera-threshold')) el('camera-threshold').disabled = busy;
-    el('camera-capture-help').textContent = busy ? 'Processing, please wait…' : cameraLabel !== el('camera-label').value || !knownLabels.has(cameraLabel) ? 'Create or select a label first.' : !el('camera-prompt').value.trim() ? 'Enter a SAM3 prompt first.' : 'Click to capture and save to ' + cameraLabel + '.';
+    el('camera-capture-help').textContent = busy ? 'Processing, please wait…' : cameraLabel !== el('camera-label').value || !knownLabels.has(cameraLabel) ? 'Create or select a label first.' : !el('camera-prompt').value.trim() ? 'Enter an object description first.' : 'Click to capture and save to ' + cameraLabel + '.';
   }
 }
 
@@ -96,15 +98,17 @@ function clearSelection() {
   point = null;
   clearPreview();
   el('original').hidden = true;
-  el('filename').textContent = 'Select an image from the gallery first.';
+  el('filename').textContent = 'Select a reference image to get started.';
   el('sample-text').textContent = 'No background color selected';
   el('sample').style.background = 'transparent';
+  el('sample').title = '';
   buttons();
 }
 async function refresh(group = el('cases').value) {
   const data = await (await api('/api/images' + (group ? '?case=' + encodeURIComponent(group) : ''))).json();
   knownLabels = new Set(data.cases);
   if (el('camera-section')) syncCameraLabel(el('camera-label').value);
+  else buttons();
   el('cases').replaceChildren(new Option('Select a label', ''), ...data.cases.map(c => new Option(c, c)));
   el('cases').value = group;
   el('case-list').replaceChildren(...data.cases.map(c => new Option(c, c)));
@@ -220,7 +224,8 @@ el('original').onclick = event => {
     y
   };
   el('sample').style.background = 'rgb(' + Array.from(rgba).slice(0, 3).join(',') + ')';
-  el('sample-text').textContent = 'RGB (' + Array.from(rgba).slice(0, 3).join(', ') + ') · coordinates (' + x + ', ' + y + ')';
+  el('sample-text').textContent = 'Selected background color';
+  el('sample').title = 'RGB (' + Array.from(rgba).slice(0, 3).join(', ') + ') · (' + x + ', ' + y + ')';
   schedulePreview();
 };
 for (const name of ['hue', 'saturation', 'value', 'feather']) el(name).oninput = () => {
@@ -238,6 +243,35 @@ el('reload').onclick = () => {
   clearSelection();
   refresh().catch(e => message(e.message, true));
 };
+if (el('import-zip')) {
+  const picker = el('gallery-zip');
+  const status = el('import-status');
+  el('import-zip').onclick = () => picker.click();
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (busy || !file) return;
+    picker.value = '';
+    busy = true;
+    buttons();
+    status.className = 'muted';
+    status.textContent = 'Uploading and checking the library ZIP…';
+    try {
+      const form = new FormData();
+      form.append('archive', file);
+      const response = await api('/api/images/import', {method: 'POST', body: form});
+      const result = await response.json();
+      status.textContent = 'Import complete. New labels: ' + result.created +
+        ' · Images added: ' + result.imported + ' · Existing files skipped: ' + result.skipped;
+      await refresh().catch(e => message('Refresh failed. ' + e.message, true));
+    } catch (e) {
+      status.className = 'error';
+      status.textContent = e.message;
+    } finally {
+      busy = false;
+      buttons();
+    }
+  };
+}
 el('upload').onsubmit = async event => {
   event.preventDefault();
   if (busy) return;
@@ -329,14 +363,14 @@ if (el('camera-section')) {
   }
   el('camera-prompt').oninput = () => {
     clearCameraBbox();
-    el('camera-bbox-status').textContent = 'Prompt updated. Preview the bounding boxes again.';
+    el('camera-bbox-status').textContent = 'Description updated. Preview detection again.';
     buttons();
   };
   if (el('camera-threshold')) {
     el('camera-threshold').oninput = () => {
       el('camera-threshold-out').textContent = Number(el('camera-threshold').value).toFixed(2);
       clearCameraBbox();
-      el('camera-bbox-status').textContent = 'Score threshold updated. Preview the bounding boxes again.';
+      el('camera-bbox-status').textContent = 'Threshold updated. Preview detection again.';
     };
   }
   function cameraThreshold() {
@@ -346,7 +380,7 @@ if (el('camera-section')) {
     if (busy) return;
     const prompt = el('camera-prompt').value.trim();
     if (!prompt) {
-      el('camera-bbox-status').textContent = 'Enter a SAM3 prompt first.';
+      el('camera-bbox-status').textContent = 'Enter an object description first.';
       el('camera-prompt').focus();
       return;
     }
@@ -363,7 +397,7 @@ if (el('camera-section')) {
       el('camera-bbox-image').src = cameraBboxUrl;
       el('camera-bbox-image').hidden = false;
       const count = Number(response.headers.get('X-Detection-Count'));
-      el('camera-bbox-status').textContent = count ? 'Detected ' + count + ' bounding boxes · ' + prompt : 'No objects matching the prompt were detected.';
+      el('camera-bbox-status').textContent = count ? 'Objects detected: ' + count + ' · ' + prompt : 'No matches found. Try another description or lower the detection threshold.';
     } catch (e) {
       el('camera-bbox-status').textContent = e.message;
       message(e.message, true);
@@ -386,7 +420,7 @@ if (el('camera-section')) {
       syncCameraLabel(result.case);
       clearSelection();
       await refresh(cameraLabel);
-      message('Label ready. Enter a prompt, then capture.');
+      message('Label ready. Describe the object, then capture.');
     } catch (e) {
       message(e.message, true);
     } finally {
@@ -397,7 +431,7 @@ if (el('camera-section')) {
   el('camera-delete-label').onclick = async () => {
     if (busy || !cameraLabel || !knownLabels.has(cameraLabel)) return;
     const group = cameraLabel;
-    if (!confirm('Permanently delete label "' + group + '" and its entire dataset, including all images? This cannot be undone.')) return;
+    if (!confirm('Permanently delete label "' + group + '" and all its images? This cannot be undone.')) return;
     busy = true;
     buttons();
     try {
@@ -406,7 +440,7 @@ if (el('camera-section')) {
       syncCameraLabel('');
       clearSelection();
       await refresh('');
-      message('Label "' + group + '" and its entire dataset deleted.');
+      message('Deleted label "' + group + '" and all its images.');
     } catch (e) {
       message(e.message, true);
     } finally {
@@ -417,7 +451,10 @@ if (el('camera-section')) {
   async function cameraStatus() {
     try {
       const status = await (await api('/api/status')).json();
-      el('camera-status').textContent = !status.camera_connected ? 'Camera disconnected or frame is stale' : 'Camera connected. Ready to capture.';
+      el('camera-status').textContent = !status.camera_connected ? 'No recent camera image. Check the camera connection.'
+        : /^Loading/i.test(status.status) ? 'Camera connected. Preparing detection…'
+        : /^Model load failed/i.test(status.status) ? 'Detection unavailable. Check System Information on the recognition page.'
+        : 'Camera connected. Ready to capture.';
     } catch (e) {
       el('camera-status').textContent = e.message;
     } finally {
@@ -435,14 +472,14 @@ if (el('camera-section')) {
       return;
     }
     if (!el('camera-prompt').value.trim()) {
-      el('camera-capture-help').textContent = 'Enter a SAM3 prompt first.';
+      el('camera-capture-help').textContent = 'Enter an object description first.';
       message(el('camera-capture-help').textContent, true);
       el('camera-prompt').focus();
       return;
     }
     busy = true;
     buttons();
-    message('Capturing the camera frame and running SAM3 detection…');
+    message('Capturing and detecting objects…');
     try {
       const result = await (await api('/api/images/capture', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -451,9 +488,9 @@ if (el('camera-section')) {
       if (result.names.length) {
         await refresh(result.case);
         await choose(result.case, result.names[0]);
-        message('Saved ' + result.names.length + ' bounding box images to ' + result.case + '. Click the background in the original image to remove it.');
+        message('Saved ' + result.names.length + (result.names.length === 1 ? ' image to ' : ' images to ') + result.case + '. Click the background in the original image to remove it.');
       } else {
-        message('No objects matching the prompt were detected. No images were saved. Adjust the position or prompt and try again.');
+        message('No matches found. No images were saved. Reposition the object or change its description and try again.');
       }
     } catch (e) {
       el('camera-status').textContent = e.message;

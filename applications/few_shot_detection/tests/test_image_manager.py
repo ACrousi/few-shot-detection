@@ -1,4 +1,5 @@
 import io
+import zipfile
 
 import cv2
 import numpy as np
@@ -86,6 +87,99 @@ def upload(client, group="medicine_01"):
     )
     assert response.status_code == 200
     return response.json["names"][0]
+
+
+def test_export_all_label_folders_and_original_image_bytes(gallery, tmp_path):
+    client, root = gallery
+    name = upload(client, "first")
+    first = root / "first" / name
+    second = root / "second"
+    second.mkdir()
+    Image.new("RGB", (3, 4), "red").save(second / name)
+    Image.new("RGB", (2, 2)).save(second / "照片.JPG")
+    client.post("/api/images/labels", json={"case": "empty"})
+    (root / "linked").symlink_to(tmp_path, target_is_directory=True)
+    (second / "link.png").symlink_to(first)
+    (second / "metadata.txt").write_text("ignored")
+    (second / r"..\escape.png").write_bytes(first.read_bytes())
+
+    with client.get("/api/images/export.zip?case=first") as response:
+        assert response.status_code == 200
+        assert response.mimetype == "application/zip"
+        assert response.headers["Content-Disposition"].startswith("attachment; filename=gallery-")
+        assert response.headers["Content-Disposition"].endswith(".zip")
+        assert response.content_length == len(response.data)
+        assert response.cache_control.no_store
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            assert archive.namelist() == [
+                "empty/", "first/", f"first/{name}", "second/", f"second/{name}", "second/照片.JPG"
+            ]
+            for entry in archive.infolist():
+                if not entry.is_dir():
+                    assert archive.read(entry) == (root / entry.filename).read_bytes()
+
+
+def import_zip(client, data):
+    return client.post("/api/images/import", data={"archive": (io.BytesIO(data), "gallery.zip")})
+
+
+def test_import_exported_zip_preserves_bytes_and_merges_without_overwriting(gallery, tmp_path):
+    client, root = gallery
+    name = upload(client, "one")
+    (root / "two").mkdir()
+    Image.new("RGB", (3, 4), "red").save(root / "two" / "照片.JPG")
+    (root / "empty").mkdir()
+    with client.get("/api/images/export.zip") as response:
+        data = response.data
+
+    restored = tmp_path / "restored"
+    target = create_app(restored).test_client()
+    result = import_zip(target, data)
+    assert result.json == dict(ok=True, created=3, imported=2, skipped=0)
+    assert target.get("/api/images").json["cases"] == ["empty", "one", "two"]
+    for path in (root / "one" / name, root / "two" / "照片.JPG"):
+        assert (restored / path.relative_to(root)).read_bytes() == path.read_bytes()
+
+    existing = restored / "one" / name
+    Image.new("RGB", (1, 1), "blue").save(existing)
+    before = existing.read_bytes()
+    extra = upload(target, "other")
+    result = import_zip(target, data)
+    assert result.json == dict(ok=True, created=0, imported=0, skipped=2)
+    assert existing.read_bytes() == before
+    assert (restored / "other" / extra).is_file()
+
+
+@pytest.mark.parametrize("bad_path", [
+    "../escape.png", "label/../escape.png", "label/sub/image.png", r"label/..\escape.png",
+    "/absolute.png", "bad label/file.png", "label/text.txt", "label/broken.png", "linked/file.png",
+])
+def test_import_rejects_invalid_batch_without_partial_writes(gallery, tmp_path, bad_path):
+    client, root = gallery
+    (root / "linked").symlink_to(tmp_path, target_is_directory=True)
+    image = io.BytesIO()
+    Image.new("RGB", (1, 1)).save(image, "PNG")
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("first/good.png", image.getvalue())
+        archive.writestr(bad_path, b"invalid" if bad_path == "label/broken.png" else image.getvalue())
+    result = import_zip(client, data.getvalue())
+    assert result.status_code == 400 and result.json["error"]
+    assert list(root.iterdir()) == [root / "linked"]
+    assert not (tmp_path / "file.png").exists()
+
+
+def test_import_rejects_missing_damaged_or_oversized_archives(gallery, monkeypatch):
+    client, root = gallery
+    assert client.post("/api/images/import").status_code == 400
+    assert import_zip(client, b"invalid").status_code == 400
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("label/large.png", bytes(2048))
+    monkeypatch.setattr("dinov3_cases.api.gallery_archive.MAX_ARCHIVE_BYTES", 1024)
+    result = import_zip(client, data.getvalue())
+    assert result.status_code == 400 and "unpacked" in result.json["error"]
+    assert not list(root.iterdir())
 
 
 def test_gallery_preview_save_and_delete(gallery):
