@@ -70,7 +70,7 @@ ROS 的 `platform_config` 預設為 `config/platforms/nvidia.yaml`，相對於
 `config/native.yaml`。平台檔的模型路徑相對於平台 YAML。
 
 建置、ROS 與單張推論可用 `--profile efficient` 選擇 [nvidia-efficient.yaml](../applications/few_shot_detection/config/platforms/nvidia-efficient.yaml)。
-此設定直接在主程序使用 Intel 版的 EfficientSAM3 偵測器，OpenVINO 的編碼器與解碼器都在 CPU 執行。
+兩組 NVIDIA 設定共用 SAM3 子程序，使用 Torch-TensorRT FP16 視覺引擎與 PyTorch 文字及偵測頭。
 Meta ViT-S/16 使用獨立的 512×512 TensorRT FP32 引擎，沿用 NVIDIA 的補白、CUDA ROI、圖庫比對與 KCF。
 未指定組合時使用以下標準配置。
 

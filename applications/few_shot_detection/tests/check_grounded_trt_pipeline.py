@@ -68,12 +68,9 @@ def main():
                 assert entered.wait(5)
                 detections = client.get('/api/detections').json['detections']
                 assert detections and not status['overlay_ready']
-                if profile == 'efficient':
-                    assert status['grounding_backend'] == 'openvino'
-                    assert status['grounding_execution'] == 'inprocess'
-                else:
-                    assert status['grounding_worker']['tensorrt'].startswith('11.')
-                    assert status['grounding_execution'] == 'subprocess'
+                assert status['grounding_backend'] == 'trt'
+                assert status['grounding_worker']['tensorrt'].startswith('11.')
+                assert status['grounding_execution'] == 'subprocess'
                 assert status['performance']['render_ms'] is None
                 release.set()
                 wait_for(lambda s: s['overlay_ready'])

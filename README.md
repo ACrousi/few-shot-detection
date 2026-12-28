@@ -1,7 +1,7 @@
 # few-shot-detection
 
 Intel 使用 OpenVINO 執行 EfficientSAM3 偵測、DINOv3 圖庫辨識和 NanoTrack v3 追蹤。
-NVIDIA 預設使用 SAM3 與 Cat2Real，也可選擇 EfficientSAM3 與 Meta DINOv3。兩組都用 CPU KCF 追蹤。
+NVIDIA 使用 SAM3 偵測，預設搭配 Cat2Real，也可選擇 Meta DINOv3。兩組都用 CPU KCF 追蹤。
 兩者共用 RGB-D 3D 框、ROS 2 和 HTTP/MJPEG 介面。
 
 要[更換 DINOv3 模型](applications/few_shot_detection/BUILD_GUIDE.md#更換-dinov3-模型)，請修改平台 YAML 的 `models.dinov3.model_id`，再執行該平台的下載與建置指令。
@@ -150,7 +150,7 @@ sudo systemctl restart docker
 | `--profile` | 設定檔 | 偵測 | 圖庫辨識 |
 |---|---|---|---|
 | `standard`（預設） | [nvidia.yaml](applications/few_shot_detection/config/platforms/nvidia.yaml) | SAM3，TensorRT + PyTorch | Cat2Real，TensorRT FP32，384×384 |
-| `efficient` | [nvidia-efficient.yaml](applications/few_shot_detection/config/platforms/nvidia-efficient.yaml) | EfficientSAM3，OpenVINO CPU | `facebook/dinov3-vits16-pretrain-lvd1689m`，TensorRT FP32，512×512 |
+| `efficient` | [nvidia-efficient.yaml](applications/few_shot_detection/config/platforms/nvidia-efficient.yaml) | SAM3，TensorRT + PyTorch | `facebook/dinov3-vits16-pretrain-lvd1689m`，TensorRT FP32，512×512 |
 
 首次下載需先取得對應的 Hugging Face 存取權。若主機已匯出 `HF_TOKEN`，可在 Jetson 主機用一個指令完成環境安裝和模型建置。
 腳本只將該變數傳給容器內的模型建置程序。省略 `--profile` 的 `--setup` 只安裝環境。
@@ -159,7 +159,7 @@ sudo systemctl restart docker
 ./start.sh --platform nvidia --setup --restart-docker --profile efficient
 ```
 
-也可分階段執行。以下指令在 NVIDIA 容器內執行，已有環境時可直接建置。舊環境先執行一次 `./setup.sh nvidia` 補上 OpenVINO。
+也可分階段執行。以下指令在 NVIDIA 容器內執行，首次下載需取得 SAM3 和所選辨識模型的 Hugging Face 存取權。
 
 ```bash
 applications/few_shot_detection/.venv/bin/hf auth login
@@ -170,7 +170,7 @@ applications/few_shot_detection/.venv/bin/hf auth login
 ```
 
 改用原組合時，把建置和執行指令中的 `efficient` 換成 `standard`。兩組可並存，建置不會改寫啟動預設值。
-新組合沿用 Intel 的 EfficientSAM3 權重，偵測在 CPU 執行，辨識在 NVIDIA GPU 執行。建議依實際圖庫重新確認辨識門檻。
+兩組共用 SAM3 引擎與原始權重。已有可用的 SAM3 時，可加上 `--target dinov3` 只建置辨識模型。切換辨識模型後，建議依實際圖庫重新確認辨識門檻。
 
 詳細版本／模型建置請見
 [BUILD_GUIDE](applications/few_shot_detection/BUILD_GUIDE.md)。相機可用 `ORBBEC_SETUP=/path/to/install/setup.bash` 指定其他安裝。

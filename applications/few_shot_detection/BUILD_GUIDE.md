@@ -107,9 +107,9 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 
 預設 `standard` 的 SAM3 子程序與主程序共用 `.venv`，透過共享影格池傳遞 RGB。KCF 在主程序的 CPU 執行。
 
-### EfficientSAM3 與 Meta DINOv3
+### SAM3 與 Meta DINOv3
 
-在 NVIDIA 容器內，從專案根目錄執行。首次下載前請先取得 Meta DINOv3 的 Hugging Face 存取權並登入。
+在 NVIDIA 容器內，從專案根目錄執行。首次下載前請先取得 `facebook/sam3` 和 `facebook/dinov3-vits16-pretrain-lvd1689m` 的 Hugging Face 存取權並登入。
 
 ```bash
 ./build_nvidia_models.sh --profile efficient --download
@@ -119,11 +119,11 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 ```
 
 建置時也能以 `--config applications/few_shot_detection/config/platforms/nvidia-efficient.yaml` 取代 `--profile efficient`。
-只更新其中一個模型時可加 `--target efficient-sam3` 或 `--target dinov3`。
-已有權重可省略 `--download`。選擇只對當次指令生效，兩組的 TensorRT 引擎分開儲存。
+只更新其中一個模型時可加 `--target sam3` 或 `--target dinov3`。
+已有權重可省略 `--download`。選擇只對當次指令生效。
 
-- 偵測沿用 Intel 的 `artifacts/intel/efficient-sam3`。下載預量化 IR 後會驗證 manifest 並執行 CPU 測試推論，無須下載 `facebook/sam3`。
-- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 KCF。Intel 的 OpenVINO DINOv3 和 NanoTrack 不會加入這組建置。
+- 兩組共用 `artifacts/sam3/vision-fp16-native.ts` 與 `artifacts/sam3/source/`。SAM3 在子程序使用 TensorRT FP16 vision 和 PyTorch FP16 文字與 bbox head。重建 SAM3 會更新兩組共用的引擎。
+- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 KCF。
 
 ### SAM3 與 Cat2Real
 

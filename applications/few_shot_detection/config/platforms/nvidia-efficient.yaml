@@ -1,9 +1,9 @@
-# Use the same pinned OpenVINO detector as Intel, with TensorRT recognition and KCF.
+# Share the standard NVIDIA SAM3 engine and use Meta DINOv3 ViT-S/16 for recognition.
 platform: nvidia
 pipeline: dinov3_cases.platforms.nvidia.pipeline
 models:
-  efficient_sam3:
-    directory: ../../artifacts/intel/efficient-sam3
+  sam3:
+    artifact: ../../artifacts/sam3/vision-fp16-native.ts
   dinov3:
     model_id: facebook/dinov3-vits16-pretrain-lvd1689m
     input_size: 512
@@ -12,5 +12,5 @@ models:
 operations:
   roi: cuda
 execution:
-  sam3: inprocess
-  device: CPU
+  sam3: subprocess
+  timeout: 60.0

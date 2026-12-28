@@ -43,8 +43,7 @@ def validate_efficient(directory):
     manifest = Path(directory) / 'manifest.json'
     if not manifest.is_file():
         raise ValueError(f'Missing EfficientSAM3 manifest: {manifest}. Run ./build_intel_models.sh '
-                         '--target efficient-sam3 --download or ./build_nvidia_models.sh '
-                         '--profile efficient --target efficient-sam3 --download')
+                         '--target efficient-sam3 --download')
     detector_meta = read_manifest(manifest, EFFICIENT_FILES, 'int8_ptq_gpu')
     if (detector_meta.get('interface') != 'efficient-sam3'
             or detector_meta.get('model_id') != EFFICIENT_ID

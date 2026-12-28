@@ -147,15 +147,16 @@ def test_intel_validation_does_not_require_kcf(monkeypatch):
 
 
 def test_gpu_factory_forces_fp16_and_reuses_models(monkeypatch):
+    import sys
     from dinov3_cases.platforms.intel.pipeline import Pipeline
-    from dinov3_cases.platforms.intel import runtime, nanotrack
+    from dinov3_cases.platforms.intel import nanotrack
     from dinov3_cases.runtime import PROJECT
     calls = []
     def create_runtime(device, precision, cache):
         calls.append((device, precision))
         return SimpleNamespace()
     engine = Engine()
-    monkeypatch.setattr(runtime, 'Runtime', create_runtime)
+    monkeypatch.setitem(sys.modules, 'dinov3_cases.platforms.intel.runtime', SimpleNamespace(Runtime=create_runtime))
     monkeypatch.setattr(nanotrack, 'NanoTrack', lambda *args: engine)
     pipeline = Pipeline(PROJECT/'config/platforms/intel-gpu.yaml')
     pipeline.config['execution']['precision'] = 'f32'  # Recognition setting is independent.

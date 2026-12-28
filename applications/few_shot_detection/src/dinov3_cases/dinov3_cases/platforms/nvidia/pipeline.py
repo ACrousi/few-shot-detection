@@ -7,14 +7,6 @@ from robotic_inference.configuration import read_yaml
 
 from .artifacts import GROUNDING_MODEL_ID
 from ..dinov3 import settings
-from ..intel.artifacts import EFFICIENT_ID, validate_efficient
-
-
-def load_efficient(directory):
-    validate_efficient(directory)
-    from ..intel.efficient_sam3 import EfficientSam3Detector
-    from ..intel.runtime import Runtime
-    return EfficientSam3Detector(directory, Runtime('CPU', 'f32'))
 
 
 class Pipeline:
@@ -30,19 +22,17 @@ class Pipeline:
         if p['platform'] != 'nvidia' or p['pipeline'] != 'dinov3_cases.platforms.nvidia.pipeline':
             raise ValueError('Incorrect NVIDIA pipeline selection')
         models = p['models']
-        if not isinstance(models, dict) or set(models) not in (
-                {'sam3', 'dinov3'}, {'sam3', 'cat2real'}, {'efficient_sam3', 'dinov3'}):
-            raise ValueError('NVIDIA models require dinov3 and exactly one of sam3 or efficient_sam3')
-        self.efficient = 'efficient_sam3' in models
+        if not isinstance(models, dict) or set(models) not in ({'sam3', 'dinov3'}, {'sam3', 'cat2real'}):
+            raise ValueError('NVIDIA models must contain sam3 and dinov3')
         self.dino = settings('nvidia', self.config_path, models=models)
         models.pop('cat2real', None)
         models['dinov3'] = {'artifact': str(self.dino.artifact)}
-        name, key = ('efficient_sam3', 'directory') if self.efficient else ('sam3', 'artifact')
-        model = models[name]
-        if not isinstance(model, dict) or set(model) != {key} or not isinstance(model[key], str) or not model[key]:
-            raise ValueError(f'{name} requires {key}')
-        self.detector_path = (self.config_path.parent / model[key]).resolve()
-        model[key] = str(self.detector_path)
+        sam3 = models['sam3']
+        if (not isinstance(sam3, dict) or set(sam3) != {'artifact'}
+                or not isinstance(sam3['artifact'], str) or Path(sam3['artifact']).suffix != '.ts'):
+            raise ValueError('NVIDIA sam3 requires a .ts Torch-TensorRT artifact')
+        self.detector_path = (self.config_path.parent / sam3['artifact']).resolve()
+        sam3['artifact'] = str(self.detector_path)
         operations = p['operations']
         if (not isinstance(operations, dict) or set(operations) - {'roi', 'plane'}
                 or operations.get('roi') not in ('cpu', 'cuda')
@@ -51,10 +41,7 @@ class Pipeline:
         # Older deployment files can still contain the RANSAC backend setting.
         operations.pop('plane', None)
         e=p['execution']
-        if self.efficient:
-            if e != {'sam3': 'inprocess', 'device': 'CPU'}:
-                raise ValueError('NVIDIA EfficientSAM3 requires inprocess execution on CPU')
-        elif not isinstance(e, dict) or set(e)-{'sam3','timeout','python'} or e.get('sam3') not in ('subprocess','inprocess'):
+        if not isinstance(e, dict) or set(e)-{'sam3','timeout','python'} or e.get('sam3') not in ('subprocess','inprocess'):
             raise ValueError('NVIDIA execution.sam3 must be subprocess or inprocess')
         timeout=e.get('timeout',60.)
         if isinstance(timeout,bool) or not isinstance(timeout,(int,float)) or not math.isfinite(timeout) or timeout<=0:
@@ -76,9 +63,7 @@ class Pipeline:
             from .feature_ops import TorchFeatureOps
             self.encoder=Encoder(self.dino.artifact, options=self.dino, roi_backend=self.config['operations']['roi'])
             e=self.config['execution']
-            if self.efficient:
-                self.detector = load_efficient(self.detector_path)
-            elif e['sam3']=='subprocess':
+            if e['sam3']=='subprocess':
                 from .sam3_worker import SharedMemoryGroundingDetector
                 self.detector=SharedMemoryGroundingDetector(self.config['models']['sam3']['artifact'],self.encoder.device,
                     python=e.get('python',sys.executable),timeout=e.get('timeout',60.))
@@ -105,7 +90,7 @@ class Pipeline:
                        param('kcf_detect_threshold'))
 
     def run_live(self, node):
-        if not self.efficient and self.config['execution']['sam3'] != 'subprocess':
+        if self.config['execution']['sam3'] != 'subprocess':
             raise ValueError('NVIDIA live frame leases currently require subprocess transport')
         from dinov3_cases.ros.live_inference import run_live_inference
         run_live_inference(node, self)
@@ -127,10 +112,6 @@ class Pipeline:
 
     def validate(self, require_runtime=False):
         for name,model in self.config['models'].items():
-            if name == 'efficient_sam3':
-                if not require_runtime:
-                    validate_efficient(self.detector_path)
-                continue
             p=Path(model['artifact'])
             if not p.is_file() or not p.with_suffix('.json').is_file():
                 raise ValueError(f'{name}: missing model artifact or metadata: {p}')
@@ -150,15 +131,11 @@ class Pipeline:
         return reference
 
     def status(self):
-        status = dict(platform='nvidia',grounding_backend='openvino' if self.efficient else 'trt',inference_backend='trt',
+        return dict(platform='nvidia',grounding_backend='trt',inference_backend='trt',
             tracker_backend=self.tracker_backend, object_max_side=self.dino.display_size, object_square_input=True,
-            model_id=self.dino.model_id, grounding_model_id=EFFICIENT_ID if self.efficient else GROUNDING_MODEL_ID,
+            model_id=self.dino.model_id, grounding_model_id=GROUNDING_MODEL_ID,
             grounding_execution=self.config['execution']['sam3'],grounding_engine_path=str(self.detector_path),
             platform_operations=dict(self.config['operations']))
-        if self.efficient:
-            status.update(grounding_model='efficient_sam3', grounding_devices=dict(encoders='CPU', decoder='CPU'),
-                          grounding_compute_precision='f32')
-        return status
 
     def close(self):
         self.closed=True

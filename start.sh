@@ -7,8 +7,8 @@ usage() {
   無參數      建立／啟動容器並進入 admin Bash
   --setup     啟動容器並安裝所選平台的 Python 環境
   --restart-docker  僅搭配 NVIDIA --setup。若缺少 nvidia runtime，允許重啟本機 Docker 一次，可能中斷其他容器
-  --profile   --setup 後下載並建置模型。Intel 和 NVIDIA 都可用 efficient（EfficientSAM3 + Meta DINOv3）
-              NVIDIA 另可用 standard（SAM3 + Cat2Real）
+  --profile   --setup 後下載並建置模型。Intel 的 efficient 使用 EfficientSAM3 + Meta DINOv3
+              NVIDIA 的 standard 使用 SAM3 + Cat2Real，efficient 使用 SAM3 + Meta DINOv3
               只在模型建置時將已匯出的 HF_TOKEN 傳入容器。省略 --profile 不下載模型。
   --build     重建映像並啟動容器
   --detach    只啟動容器
