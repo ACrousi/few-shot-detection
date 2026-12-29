@@ -5,6 +5,8 @@ services:
     image: few-shot-detection-nvdcf:local
     build:
       dockerfile: Dockerfile.isaac-ros
+      # Use the Jetson host network for DNS during image builds too.
+      network: host
     runtime: nvidia
     privileged: true
     # The existing Isaac ROS entrypoint maps admin to the host UID/GID.

@@ -188,6 +188,17 @@ def main():
         if args.target == 'cat2real' and pipeline.dino.model_id != CAT_ID:
             p.error('Use --target dinov3 for the selected model')
         print(f'{args.config.name}: sam3 + {pipeline.dino.model_id}', flush=True)
+    if args.download and sys.stdin.isatty():
+        from huggingface_hub import get_token
+        if not get_token():
+            import subprocess
+            print("Please log in to Hugging Face to download the models.", flush=True)
+            try:
+                result = subprocess.run([Path(sys.executable).with_name("hf"), "auth", "login"])
+            except KeyboardInterrupt:
+                raise SystemExit(130) from None
+            if result.returncode:
+                raise SystemExit(result.returncode)
     targets = ['dinov3', 'sam3'] if args.target == 'all' else [args.target]
     for target in targets:
         with ExitStack() as staging:

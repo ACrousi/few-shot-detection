@@ -8,8 +8,13 @@ set(DEEPSTREAM_DIR "/opt/nvidia/deepstream/deepstream-9.1" CACHE PATH "DeepStrea
 find_package(CUDAToolkit REQUIRED)
 find_path(DEEPSTREAM_INCLUDE_DIR nvdstracker.h
   PATHS "${DEEPSTREAM_DIR}/sources/includes" NO_DEFAULT_PATH REQUIRED)
-find_library(NVBUF_SURFACE nvbufsurface PATHS "${DEEPSTREAM_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
-find_library(NVBUF_TRANSFORM nvbufsurftransform PATHS "${DEEPSTREAM_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+# JetPack may mount the libraries under nvidia while DeepStream links to tegra.
+set(NVBUF_LIBRARY_DIRS
+  "${DEEPSTREAM_DIR}/lib"
+  "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/nvidia"
+  "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/tegra")
+find_library(NVBUF_SURFACE nvbufsurface PATHS ${NVBUF_LIBRARY_DIRS} NO_DEFAULT_PATH REQUIRED)
+find_library(NVBUF_TRANSFORM nvbufsurftransform PATHS ${NVBUF_LIBRARY_DIRS} NO_DEFAULT_PATH REQUIRED)
 
 add_executable(nvdcf_bridge nvdcf_bridge.cpp resize.cu)
 target_compile_features(nvdcf_bridge PRIVATE cxx_std_17 cuda_std_17)

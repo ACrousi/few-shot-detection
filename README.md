@@ -162,7 +162,8 @@ sudo systemctl restart docker
 也可分階段執行。以下指令在 NVIDIA 容器內執行，首次下載需取得 SAM3 和所選辨識模型的 Hugging Face 存取權。
 
 ```bash
-applications/few_shot_detection/.venv/bin/hf auth login
+# 互動式終端機若沒有 Hugging Face 憑證，--download 會自動開啟 hf auth login 原生登入介面。
+# 非互動式執行請先登入或設定 HF_TOKEN。
 ./build_nvidia_models.sh --profile efficient --download
 ./run.sh --profile efficient
 # 單張推論

@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=advigw/isaac-ros-base-jazzy:1.00
+ARG BASE_IMAGE=advigw/isaac-ros-base-jazzy:1.0.0
 FROM ${BASE_IMAGE}
 USER root
 
