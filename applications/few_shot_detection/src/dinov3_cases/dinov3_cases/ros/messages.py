@@ -32,7 +32,7 @@ def recognition_message(items, header=None):
 
 
 def bboxes3d_message(items, header):
-    """Standard detections sharing the final visualization's metric cuboid.
+    """Publish the source measurement before any display-only X/Y translation.
 
     Positions are meters in header.frame_id; dimensions are along local axes.
     The quaternion maps box-local axes to header.frame_id, matching visualization.

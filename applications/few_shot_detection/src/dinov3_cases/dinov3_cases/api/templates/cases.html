@@ -33,7 +33,7 @@
 <summary>How to read the results</summary>
 <p>Detection Score shows how well an object matches your description. Image Similarity compares it with a reference image. These scores are not probabilities.</p>
 <p>The system checks image similarity first, then uses color to choose among qualifying matches. If none qualify, the object appears as unknown.</p>
-<p id="bbox-help">{% if bbox_mode == '3d' %}Showing projected 3D boxes when depth data is available.{% else %}Showing original 2D boxes around detected objects.{% endif %}</p>
+<p id="bbox-help">{% if bbox_mode == '3d' %}Showing projected 3D boxes aligned to tracked objects. Objects without valid depth projection use 2D boxes.{% else %}Showing original 2D boxes around detected objects.{% endif %}</p>
 </details>
 </section>
 <section id="grounding-section" class="settings-panel" aria-labelledby="settings-title">

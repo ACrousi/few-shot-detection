@@ -58,19 +58,62 @@ def test_does_not_project_invalid_or_behind_camera_box(data):
     assert not image.any()
 
 
-def test_modes_share_input_without_drawing_2d_fallback_in_3d():
+def test_3d_uses_2d_when_missing_depth_calibration_or_valid_projection():
     image = np.zeros((120, 160, 3), np.uint8)
     detection = item()
     two = render_bbox_overlay(image, [detection], calibration(), "2d")
     three = render_bbox_overlay(image, [detection], calibration(), "3d")
     assert two.any() and three.any() and not np.array_equal(two, three)
     assert not image.any()
-    assert np.array_equal(render_bbox_overlay(image, [detection], None, "3d"), image)
+    assert np.array_equal(render_bbox_overlay(image, [detection], None, "3d"), two)
+    detection["bbox3d"]["position"][2] = -1.
+    assert np.array_equal(render_bbox_overlay(image, [detection], calibration(), "3d"), two)
     del detection["bbox3d"]
-    assert np.array_equal(render_bbox_overlay(image, [detection], calibration(), "3d"), image)
-    detection = item()
+    assert np.array_equal(render_bbox_overlay(image, [detection], calibration(), "3d"), two)
     detection["bbox_visible"] = False
     assert np.array_equal(render_bbox_overlay(image, [detection], calibration(), "3d"), image)
+
+
+@pytest.mark.parametrize("model", ["plumb_bob", "equidistant"])
+def test_moving_track_recenters_cached_wireframe_and_preserves_ros_pose(model):
+    from copy import deepcopy
+    from std_msgs.msg import Header
+    from dinov3_cases.api.visualization import render_display_overlay
+    from dinov3_cases.geometry.depth_bbox import bbox_vertices, project_box_points
+    from dinov3_cases.ros.messages import bboxes3d_message
+
+    image = np.zeros((120, 160, 3), np.uint8)
+    detection, info = item(), calibration(model)
+    info.d = [.1, -.02, .001, .002] + ([] if model == "equidistant" else [.005])
+    detection.update(bbox=[104, 55, 145, 106], score=.9,
+                     bbox3d_source=dict(frame_id="camera", stamp=dict(sec=3, nanosec=42)))
+    detection["bbox3d"]["rotation"] = [[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]
+    original = deepcopy(detection)
+    message = bboxes3d_message([detection], Header())
+    pending = dict(label="unknown", detection_label="box", bbox_visible=True,
+                   bbox=[10, 10, 30, 40], bbox3d_status="pending_background_measurement")
+    projected = []
+
+    def capture(points, *args, **kwargs):
+        projected.append(points.copy())
+        return project_box_points(points, *args, **kwargs)
+
+    with patch("dinov3_cases.api.visualization.project_box_points", side_effect=capture), \
+            patch.object(cv2, "line", wraps=cv2.line) as line, \
+            patch.object(cv2, "rectangle", wraps=cv2.rectangle) as rectangle:
+        render_display_overlay(image, [detection, pending], info, "3d")
+    assert rectangle.call_count == 1
+    assert rectangle.call_args.args[1:3] == ((60, 45), (174, 176))
+    assert line.call_count == 12
+    vertices = np.array([call.args[1] for call in line.call_args_list[:8]])
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+    np.testing.assert_allclose(center, [124 * 6, 80 * 4.5], atol=.75)
+    # Only a uniform X/Y translation is allowed, even if the track changes size.
+    shift = projected[-1] - bbox_vertices(original["bbox3d"])
+    np.testing.assert_allclose(shift - shift[0], 0., atol=1e-12)
+    assert np.all(shift[:, 2] == 0.)
+    assert detection == original
+    assert bboxes3d_message([detection, pending], Header()) == message
 
 
 @pytest.mark.parametrize("mode", ["2d", "3d"])
@@ -133,10 +176,11 @@ def test_browser_projection_scales_pixels_without_changing_metric_data(model):
             patch("dinov3_cases.api.visualization.render_bbox_overlay",
                   wraps=render_bbox_overlay) as render:
         render_bbox_overlay(image, [detection], info, "3d")
+        display_start = len(projections)
         display = render_display_overlay(image, [detection], info, "3d")
     assert display.shape == (540, 960, 3)
     assert display.any() and not image.any()
-    np.testing.assert_allclose(projections[1], projections[0] * [6., 4.5])
+    np.testing.assert_allclose(projections[display_start], projections[0] * [6., 4.5])
     scaled_item = render.call_args.args[1][0]
     assert scaled_item["bbox"] == [240, 90, 721, 451]
     assert scaled_item["bbox3d"] == original_detection["bbox3d"]

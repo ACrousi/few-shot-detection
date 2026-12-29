@@ -120,7 +120,7 @@ def test_raw_image_worker_discards_old_source_and_unsubscribed_frames(generation
 
 @pytest.mark.parametrize('pending_dino,name', [(True, 'unknown'), (False, 'unknown'), (False, 'known')])
 @pytest.mark.parametrize('depth_ready', [True, False])
-def test_3d_renderer_waits_for_depth_and_never_draws_2d_fallback(pending_dino, name, depth_ready):
+def test_3d_renderer_shows_current_2d_box_until_depth_ready(pending_dino, name, depth_ready):
     node, frame, _ = render_node()
     node.bbox_visualization_mode = '3d'
     item = node.pending_render[1][0]
@@ -128,6 +128,7 @@ def test_3d_renderer_waits_for_depth_and_never_draws_2d_fallback(pending_dino, n
                 recognition_pending=pending_dino,
                 bbox3d_status='pending_background_measurement')
     if depth_ready:
+        item['bbox3d_status'] = 'ok'
         item['bbox3d'] = dict(position=[0., 0., 1.], size=[.1, .1, .1])
         job = list(node.pending_render)
         job[5] = SimpleNamespace(k=[100., 0., 80., 0., 100., 60., 0., 0., 1.],
@@ -136,12 +137,45 @@ def test_3d_renderer_waits_for_depth_and_never_draws_2d_fallback(pending_dino, n
     with patch('dinov3_cases.api.visualization.cv2.rectangle', wraps=cv2.rectangle) as rectangle, \
             patch('dinov3_cases.api.visualization.cv2.putText', wraps=cv2.putText) as text:
         FewShotDetectionNode.run_rendering(node)
-    rectangle.assert_not_called()
-    if depth_ready:
-        assert text.call_args.args[1] == ('box' if name == 'unknown' else 'known | box')
-    else:
-        text.assert_not_called()
+    assert rectangle.call_count == int(not depth_ready)
+    assert text.call_args.args[1] == ('box' if name == 'unknown' else 'known | box')
     assert node.pending_annotated_image is not None
+    frame.release.assert_called_once()
+
+
+@pytest.mark.parametrize("same_frame", [True, False])
+def test_paused_camera_redraws_expired_3d_only_on_matching_rgb(same_frame):
+    node, frame, _ = render_node()
+    node.bbox_visualization_mode = "3d"
+    now = [node.pending_render[-1]]
+    node.stop.is_set.side_effect = [False, False, False, True]
+    node.render_changed = Mock()
+    ticks = iter([0., .3, .8])
+
+    def advance(_):
+        now[0] += next(ticks)
+        if not same_frame and node.pending_render is None:
+            node.camera_frame = node.bridge.cv2_to_imgmsg(frame.pixels, encoding="rgb8")
+            node.camera_seq += 1
+
+    node.render_changed.wait.side_effect = advance
+    info = SimpleNamespace(k=[100., 0., 80., 0., 100., 60., 0., 0., 1.],
+                           d=[], distortion_model="plumb_bob")
+    item = node.pending_render[1][0]
+    measured = dict(item, bbox3d=dict(position=[0., 0., 1.], size=[.1, .1, .1]),
+                    bbox3d_age_seconds=.4)
+    stale = dict(item, bbox3d_status="stale_background_measurement")
+    node.bbox3d_worker = Mock(max_age=1.)
+    node.bbox3d_worker.latest.side_effect = [([measured], info), ([stale], info)]
+    with patch("dinov3_cases.ros.node.time.monotonic", side_effect=lambda: now[0]), \
+            patch.object(cv2, "line", wraps=cv2.line) as line, \
+            patch.object(cv2, "rectangle", wraps=cv2.rectangle) as rectangle, \
+            patch.object(node.annotated_image_changed, "set") as publish:
+        FewShotDetectionNode.run_rendering(node)
+    assert line.call_count == 12
+    assert rectangle.call_count == int(same_frame)
+    assert publish.call_count == 2
+    assert node.pending_annotated_image[1] is node.camera_frame.header
     frame.release.assert_called_once()
 
 

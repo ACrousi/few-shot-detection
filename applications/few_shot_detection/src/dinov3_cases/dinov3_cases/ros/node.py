@@ -4,6 +4,7 @@ import json
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -37,6 +38,30 @@ from dinov3_cases.ros.messages import bboxes3d_message
 from dinov3_cases.api.routes import create_app
 from dinov3_cases.api.visualization import render_display_overlay
 from dinov3_cases.ros.messages import recognition_message
+
+
+@dataclass
+class _RenderedFrame:
+    pixels: object
+    header: Header
+    key: tuple
+    completed_at: float
+    detections: list
+    depth_expires_at: float
+
+
+def _render_result(rgb, detections, header, key, completed_at, info, mode, boxes):
+    expires_at = float("inf")
+    if mode == "3d" and boxes is not None:
+        now = time.monotonic()
+        detections, measured_info = boxes.latest(detections)
+        info = measured_info or info
+        # A paused camera can outlive one or more individual depth measurements.
+        expires_at = min((now + boxes.max_age - item["bbox3d_age_seconds"]
+                          for item in detections if "bbox3d" in item and "bbox3d_age_seconds" in item),
+                         default=expires_at)
+    pixels = render_display_overlay(rgb, detections, info, mode)
+    return _RenderedFrame(pixels, header, key, completed_at, detections, expires_at)
 
 
 class FewShotDetectionNode(Node):
@@ -383,28 +408,33 @@ class FewShotDetectionNode(Node):
                     cached, last_key = None, None
                     last_generation = generation
                 start = time.monotonic()
-                render = render_display_overlay
+                mode = self.bbox_visualization_mode
+                boxes = getattr(self, "bbox3d_worker", None)
                 if job is not None:
                     frame, detections, header, gen, seq, info, completed_at = job
                     if gen == generation:
-                        boxes = getattr(self, "bbox3d_worker", None)
-                        if boxes is not None:
-                            detections, measured_info = boxes.latest(detections)
-                            info = measured_info or info
-                        visible = any(item.get("bbox_visible", True) and
-                                      (self.bbox_visualization_mode == "2d" or
-                                       ("bbox3d" in item and info is not None))
-                                      for item in detections)
-                        if source == "upload" or (visible and time.monotonic() - completed_at < 3.0):
-                            pixels = render(
-                                frame.pixels, detections, info, self.bbox_visualization_mode)
-                            cached = (pixels, header, ("result", gen, seq, completed_at),
-                                      completed_at)
+                        visible = any(item.get("bbox_visible", True) for item in detections)
+                        if source == "upload" or (visible and start - completed_at < 3.0):
+                            cached = _render_result(
+                                frame.pixels, detections, header, ("result", gen, seq, completed_at),
+                                completed_at, info, mode, boxes)
                         else:
                             cached = None
-                if cached is not None and (source == "upload" or
-                                           time.monotonic() - cached[3] < 3.0):
-                    pixels, header, key, completed_at = cached
+                if cached is not None and source == "camera":
+                    if start - cached.completed_at >= 3.0:
+                        cached = None
+                    elif start > cached.depth_expires_at:
+                        # The shared frame lease is gone. Only redraw on the original RGB.
+                        if camera is not None and camera.header is cached.header:
+                            rgb = self.bridge.imgmsg_to_cv2(camera, desired_encoding="rgb8")
+                            cached = _render_result(
+                                rgb, cached.detections, cached.header, ("expiry", generation, start),
+                                cached.completed_at, None, mode, boxes)
+                        else:
+                            cached = None
+                if cached is not None:
+                    pixels, header = cached.pixels, cached.header
+                    key, completed_at = cached.key, cached.completed_at
                 elif source == "camera" and camera is not None:
                     key, completed_at = ("camera", generation, camera_seq), None
                     pixels, header = None, camera.header
@@ -415,7 +445,7 @@ class FewShotDetectionNode(Node):
                     continue
                 if pixels is None:
                     rgb = self.bridge.imgmsg_to_cv2(camera, desired_encoding="rgb8")
-                    pixels = render(rgb, [], mode=self.bbox_visualization_mode)
+                    pixels = render_display_overlay(rgb, [], mode=mode)
                 if header is None:
                     header = Header(stamp=self.get_clock().now().to_msg())
                 finished = time.monotonic()
