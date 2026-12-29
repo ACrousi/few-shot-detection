@@ -60,7 +60,7 @@ def reusable(path, expected):
                     and all(data['sha256'][p.name] == digest(p) for p in (path, path.with_suffix('.bin'))))
         size = expected['input_size']
         shape = [1, 3, size, size]
-        return (data['dtype'] == 'fp32' and data['input_shape'] == shape
+        return (data['dtype'] == expected['conversion']['precision'] and data['input_shape'] == shape
                 and data.get('min_shape', shape) == shape
                 and data.get('max_shape', shape) == [expected['conversion']['max_batch_size'], *shape[1:]]
                 and data['artifact_sha256'] == digest(path))

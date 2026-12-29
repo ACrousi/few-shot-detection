@@ -30,13 +30,16 @@
 
 ## 更換 DINOv3 模型
 
-在啟動時使用的設定檔中修改 `models.dinov3.model_id`。NVIDIA 使用 [nvidia.yaml](config/platforms/nvidia.yaml)，Intel 預設使用 [intel-gpu.yaml](config/platforms/intel-gpu.yaml)，Intel CPU 使用 [intel.yaml](config/platforms/intel.yaml)。例如在 NVIDIA 改用 Meta ViT-S 時，只要改模型 ID，其餘欄位可保留。
+在啟動時使用的設定檔中修改 `models.dinov3.model_id`。NVIDIA 預設使用 [nvidia.yaml](config/platforms/nvidia.yaml)，Intel 預設使用 [intel-gpu.yaml](config/platforms/intel-gpu.yaml)，Intel CPU 使用 [intel.yaml](config/platforms/intel.yaml)。
+
+NVIDIA 的 [nvidia-efficient.yaml](config/platforms/nvidia-efficient.yaml) 使用以下 Meta ViT-S/16 參數。自訂 NVIDIA 設定仍可選用 `precision: fp32`。
 
 ```yaml
 models:
   dinov3:
     model_id: facebook/dinov3-vits16-pretrain-lvd1689m
-    precision: fp32
+    input_size: 512
+    precision: fp16
     max_batch_size: 8
 ```
 
@@ -47,8 +50,9 @@ models:
 在容器內從專案根目錄執行對應平台的指令，完成後重新啟動推論服務。
 
 ```bash
-# NVIDIA，TensorRT FP32
-applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target dinov3 --download
+# NVIDIA，依啟動設定擇一執行
+./build_nvidia_models.sh --profile standard --target dinov3 --download
+./build_nvidia_models.sh --profile efficient --target dinov3 --download
 
 # Intel，OpenVINO FP16 權重
 ./build_intel_models.sh --target dinov3 --download
@@ -123,7 +127,7 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 已有權重可省略 `--download`。選擇只對當次指令生效。
 
 - 兩組共用 `artifacts/sam3/vision-fp16-native.ts` 與 `artifacts/sam3/source/`。SAM3 在子程序使用 TensorRT FP16 vision 和 PyTorch FP16 文字與 bbox head。重建 SAM3 會更新兩組共用的引擎。
-- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 NvDCF。
+- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/dinov3-fp16-batch8-trt.ts`。TensorRT 使用 FP16 推論，特徵正規化與圖庫比對維持 FP32。
 
 ### SAM3 與 Cat2Real
 
@@ -164,7 +168,7 @@ applications/few_shot_detection/.venv/bin/python applications/few_shot_detection
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --target sam3 --artifact-suffix test
 ```
 
-驗證通過後寫入同名 `.json`。標準設定載入 `cat2real-fp32-batch8-trt.ts` 與 `vision-fp16-native.ts`。另加 `--artifact-suffix test` 的測試檔需在 YAML 指定才會載入。DINO 保持 FP32，支援 batch 1–8，僅合併本次影格已有的物件，不等待後續影格。設定 `max_batch_size: 1` 可使用單筆版本。TensorRT 引擎應在實際部署 GPU 上重新建置。
+驗證通過後寫入同名 `.json`。標準設定載入 `cat2real-fp32-batch8-trt.ts` 與 `vision-fp16-native.ts`。另加 `--artifact-suffix test` 的測試檔需在 YAML 指定才會載入。兩組 DINOv3 引擎都支援 batch 1–8，僅合併本次影格已有的物件，不等待後續影格。設定 `max_batch_size: 1` 可使用單筆版本。TensorRT 引擎應在實際部署 GPU 上重新建置。
 
 疊圖統一走 CPU，發布 ROS Image 後由網頁 bridge 做背景 JPEG 轉換。GPU 前處理與 OpenCV/PIL 的插值可能有一個 RGB 灰階的差異，描述子與 SAM3 偵測框的數值驗證流程維持原樣。
 

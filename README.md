@@ -150,7 +150,7 @@ sudo systemctl restart docker
 | `--profile` | 設定檔 | 偵測 | 圖庫辨識 |
 |---|---|---|---|
 | `standard`（預設） | [nvidia.yaml](applications/few_shot_detection/config/platforms/nvidia.yaml) | SAM3，TensorRT + PyTorch | Cat2Real，TensorRT FP32，384×384 |
-| `efficient` | [nvidia-efficient.yaml](applications/few_shot_detection/config/platforms/nvidia-efficient.yaml) | SAM3，TensorRT + PyTorch | `facebook/dinov3-vits16-pretrain-lvd1689m`，TensorRT FP32，512×512 |
+| `efficient` | [nvidia-efficient.yaml](applications/few_shot_detection/config/platforms/nvidia-efficient.yaml) | SAM3，TensorRT + PyTorch | `facebook/dinov3-vits16-pretrain-lvd1689m`，TensorRT FP16，512×512 |
 
 首次下載需先取得對應的 Hugging Face 存取權。若主機已匯出 `HF_TOKEN`，可在 Jetson 主機用一個指令完成環境安裝和模型建置。
 腳本只將該變數傳給容器內的模型建置程序。省略 `--profile` 的 `--setup` 只安裝環境。

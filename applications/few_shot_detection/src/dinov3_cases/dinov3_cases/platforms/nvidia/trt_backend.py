@@ -25,6 +25,7 @@ class TRTBackbone:
         if model_id and info['model_id'] != model_id:
             raise ValueError('DINOv3 model ID mismatch')
         self.metadata = info
+        self.input_dtype = {'fp16': torch.float16, 'fp32': torch.float32}[info['dtype']]
         size = info['input_shape'][-1]
         if not torch.cuda.is_available():
             raise RuntimeError('TensorRT requires a CUDA GPU; no CPU fallback is performed.')
@@ -38,7 +39,7 @@ class TRTBackbone:
         self.scripted = torch.jit.load(str(path), map_location=self.device).eval()
         self.minimum = tuple(info.get('min_shape', info['input_shape']))
         self.maximum = tuple(info.get('max_shape', info['input_shape']))
-        self.description = f"{info['model_id']} TensorRT FP32 ({size}×{size}, batch≤{self.maximum[0]})"
+        self.description = f"{info['model_id']} TensorRT {info['dtype'].upper()} ({size}×{size}, batch≤{self.maximum[0]})"
 
     @torch.inference_mode()
     def __call__(self, pixel_values):
@@ -46,7 +47,7 @@ class TRTBackbone:
         if pixel_values.device != self.device:
             raise ValueError(f'TRT input must be on {self.device}, got {pixel_values.device}.')
         with self.lock, torch.cuda.device(self.device):
-            y = self.scripted(pixel_values.float().contiguous())
+            y = self.scripted(pixel_values.to(self.input_dtype).contiguous())
             if tuple(y.shape) != (pixel_values.shape[0], self.tokens, self.config.hidden_size):
                 raise RuntimeError(f'Unexpected DINOv3 output shape: {tuple(y.shape)}')
             if not torch.isfinite(y).all():

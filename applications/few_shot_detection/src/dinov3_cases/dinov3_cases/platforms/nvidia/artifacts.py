@@ -4,7 +4,7 @@ import sys
 import json
 from dinov3_cases.runtime import ARTIFACTS
 
-from ..dinov3 import CAT_ID as MODEL_ID, PINS, check_grid, digest
+from ..dinov3 import CAT_ID as MODEL_ID, PINS, check_grid, digest, supported_precisions
 
 CAT_REVISION = PINS[MODEL_ID]
 GROUNDING_MODEL_ID = 'facebook/sam3'
@@ -31,10 +31,12 @@ def read_dino_metadata(path, options=None):
     shape = info['input_shape']
     size = info.get('input_size', shape[-1])
     maximum = info.get('max_shape', shape)
-    if (info['dtype'] != 'fp32' or shape != [1, 3, size, size]
+    if (info['dtype'] not in supported_precisions('nvidia', info['model_id'])
+            or info.get('conversion', {}).get('precision', info['dtype']) != info['dtype']
+            or shape != [1, 3, size, size]
             or info.get('min_shape', shape) != shape or maximum[1:] != shape[1:]
             or not 1 <= maximum[0] <= 8 or info['hidden_size'] <= 0):
-        raise ValueError('Invalid FP32 DINOv3 TensorRT profile')
+        raise ValueError('Invalid DINOv3 TensorRT profile')
     tokens = check_grid(size, info['patch_size'], info['num_register_tokens'])
     if info.get('tokens', tokens) != tokens or info['artifact_sha256'] != digest(path):
         raise ValueError('DINOv3 TensorRT shape or checksum mismatch')

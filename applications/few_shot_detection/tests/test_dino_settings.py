@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
+from dinov3_cases.platforms import NVIDIA_PROFILES, load_pipeline
 from dinov3_cases.platforms.dinov3 import CAT_ID, META_ID, settings, digest, inspect_source
 from dinov3_cases.platforms.dino_build import reusable, resolve_source
 
@@ -23,6 +24,14 @@ def test_deployment_defaults_and_new_model_selection(tmp_path):
     assert legacy.artifact == tmp_path / 'old.ts' and legacy.max_batch_size == 1
 
 
+def test_efficient_selects_fp16_without_changing_standard():
+    with load_pipeline(NVIDIA_PROFILES['efficient']) as efficient, load_pipeline(NVIDIA_PROFILES['standard']) as standard:
+        assert (efficient.dino.model_id, efficient.dino.input_size, efficient.dino.precision) == (META_ID, 512, 'fp16')
+        assert efficient.dino.artifact.name == 'dinov3-fp16-batch8-trt.ts'
+        assert standard.dino.precision == 'fp32'
+        assert efficient.detector_path == standard.detector_path
+
+
 @pytest.mark.parametrize('option', [{'input_size': 0}, {'precision': 'fp16'}, {'max_batch_size': 9},
                                     {'revision': 'main'}, {'input_size': True}, {'unknown': 3}])
 def test_invalid_settings(option):
@@ -30,22 +39,28 @@ def test_invalid_settings(option):
         settings('nvidia', models={'dinov3': option})
 
 
-def test_nvidia_nondefault_metadata_cpu_roi_and_cache(tmp_path, monkeypatch):
+@pytest.mark.parametrize('precision', ['fp32', 'fp16'])
+def test_nvidia_nondefault_metadata_cpu_roi_and_cache(tmp_path, monkeypatch, precision):
     import torch
     from dinov3_cases.platforms.nvidia import encoder
     from dinov3_cases.platforms.nvidia.artifacts import read_dino_metadata
 
-    options = settings('nvidia', models={'dinov3': {'model_id': META_ID}}, root=tmp_path)
+    options = settings('nvidia', models={'dinov3': {'model_id': META_ID, 'precision': precision}}, root=tmp_path)
     path = options.artifact
     path.parent.mkdir(parents=True)
     path.write_bytes(b'test')
     spec = dict(model_id=META_ID, revision=options.revision, input_size=224, processor_size=224,
                 hidden_size=384, patch_size=16, num_register_tokens=4, tokens=201,
-                conversion=dict(platform='nvidia', max_batch_size=8, gpu='A'),
+                conversion=dict(platform='nvidia', precision=precision, max_batch_size=8, gpu='A'),
                 source_sha256={'model.safetensors': 'original'})
-    info = dict(**spec, validated=True, artifact_sha256=digest(path), dtype='fp32',
+    info = dict(**spec, validated=True, artifact_sha256=digest(path), dtype=precision,
                 input_shape=[1, 3, 224, 224], max_shape=[8, 3, 224, 224],
                 rescale_factor=1/255, image_mean=[.5]*3, image_std=[.25]*3)
+    wrong_dtype = 'fp32' if precision == 'fp16' else 'fp16'
+    path.with_suffix('.json').write_text(json.dumps(dict(info, dtype=wrong_dtype)))
+    assert not reusable(path, spec)
+    with pytest.raises(ValueError, match='settings mismatch'):
+        read_dino_metadata(path, options)
     path.with_suffix('.json').write_text(json.dumps(info))
     assert reusable(path, spec)
     assert not reusable(path, dict(spec, conversion=dict(spec['conversion'], gpu='B')))

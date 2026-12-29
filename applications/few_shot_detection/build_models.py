@@ -52,7 +52,7 @@ def build(target, args, staging):
                        capability=list(torch.cuda.get_device_capability()),
                        multi_processor_count=torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count)
         details = describe(options, source, revision, backend)
-        spec = dict(size=details['input_size'], model_id=options.model_id, revision=revision, dtype='fp32')
+        spec = dict(size=details['input_size'], model_id=options.model_id, revision=revision, dtype=options.precision)
     else:
         spec = dict(size=1008, model_id=GROUNDING_MODEL_ID, revision=SAM3_REVISION, dtype='fp16')
         max_batch = 1

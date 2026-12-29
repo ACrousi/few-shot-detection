@@ -18,6 +18,12 @@ PINS = {
 DEFAULTS = {'nvidia': (CAT_ID, 384, 'fp32', 8), 'intel': (META_ID, 512, 'fp16', 1)}
 
 
+def supported_precisions(platform, model_id):
+    if platform == 'nvidia' and model_id == META_ID:
+        return ('fp32', 'fp16')
+    return (DEFAULTS[platform][2],)
+
+
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -58,7 +64,7 @@ class Settings:
 
 
 def settings(platform, config_path=None, *, models=None, root=ARTIFACTS, batch=None):
-    default_id, default_size, precision, default_batch = DEFAULTS[platform]
+    default_id, default_size, default_precision, default_batch = DEFAULTS[platform]
     profile = 'intel-gpu' if platform == 'intel' else 'nvidia'
     path = Path(config_path or PROJECT / f'config/platforms/{profile}.yaml').resolve()
     if models is None:
@@ -80,8 +86,10 @@ def settings(platform, config_path=None, *, models=None, root=ARTIFACTS, batch=N
     size = item.get('input_size', default_size if model_id == default_id else 'auto')
     if size != 'auto' and (type(size) is not int or size <= 0):
         raise ValueError('input_size must be auto or a positive integer')
-    if item.get('precision', precision) != precision:
-        raise ValueError(f'{platform} DINOv3 requires {precision} weights')
+    precision = item.get('precision', default_precision)
+    allowed_precisions = supported_precisions(platform, model_id)
+    if precision not in allowed_precisions:
+        raise ValueError(f'{platform} {model_id} requires {" or ".join(allowed_precisions)} weights')
     if 'artifact' in item and (not isinstance(item['artifact'], str) or not item['artifact']):
         raise ValueError('Invalid DINOv3 artifact path')
     legacy = set(item) == {'artifact'}
@@ -102,7 +110,7 @@ def settings(platform, config_path=None, *, models=None, root=ARTIFACTS, batch=N
             output = Path(root) / 'intel/dinov3' if platform == 'intel' else source.parent
     suffix = f'-batch{batch}' if batch > 1 else ''
     prefix = 'cat2real' if model_id == CAT_ID else 'dinov3'
-    artifact = output / ('dinov3.xml' if platform == 'intel' else f'{prefix}-fp32{suffix}-trt.ts')
+    artifact = output / ('dinov3.xml' if platform == 'intel' else f'{prefix}-{precision}{suffix}-trt.ts')
     if 'artifact' in item:
         artifact = (path.parent / item['artifact']).resolve()
         if artifact.suffix != ('.xml' if platform == 'intel' else '.ts'):
