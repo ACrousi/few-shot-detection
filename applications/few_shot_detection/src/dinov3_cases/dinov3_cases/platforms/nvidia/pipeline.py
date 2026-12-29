@@ -10,8 +10,8 @@ from ..dinov3 import settings
 
 
 class Pipeline:
-    tracker_backend = 'kcf'
-    tracker_defaults = dict(tracker_width=640, tracker_height=384, kcf_detect_threshold=0.5)
+    tracker_backend = 'nvdcf'
+    tracker_defaults = dict(tracker_width=640, tracker_height=384, nvdcf_config='config/nvdcf.yaml')
 
     def __init__(self, config_path, *, config=None):
         self.config_path = Path(config_path).resolve()
@@ -76,24 +76,23 @@ class Pipeline:
             raise
 
     def validate_tracker(self, param):
-        from dinov3_cases.tracking.kcf import check_kcf, validate_tracker_settings
-        check_kcf()
-        validate_tracker_settings(param('tracker_width'), param('tracker_height'),
-                                  param('kcf_detect_threshold'))
+        from .nvdcf import check_nvdcf, validate_tracker_settings
+        validate_tracker_settings(param('tracker_width'), param('tracker_height'))
+        check_nvdcf(param('nvdcf_config'))
 
     def tracker_factory(self, param):
         if self.closed:
             raise RuntimeError('Pipeline is closed')
         from functools import partial
-        from dinov3_cases.tracking.kcf import KCF
-        return partial(KCF, param('tracker_width'), param('tracker_height'),
-                       param('kcf_detect_threshold'))
+        from .nvdcf import NvDCF
+        return partial(NvDCF, config=param('nvdcf_config'), width=param('tracker_width'),
+                       height=param('tracker_height'))
 
     def run_live(self, node):
         if self.config['execution']['sam3'] != 'subprocess':
             raise ValueError('NVIDIA live frame leases currently require subprocess transport')
         from dinov3_cases.ros.live_inference import run_live_inference
-        run_live_inference(node, self)
+        run_live_inference(node, self, require_detection_match=True)
 
     def configure(self, settings):
         self.settings = dict(settings)

@@ -1,7 +1,7 @@
 # few-shot-detection
 
 Intel 使用 OpenVINO 執行 EfficientSAM3 偵測、DINOv3 圖庫辨識和 NanoTrack v3 追蹤。
-NVIDIA 使用 SAM3 偵測，預設搭配 Cat2Real，也可選擇 Meta DINOv3。兩組都用 CPU KCF 追蹤。
+NVIDIA 使用 SAM3 偵測，預設搭配 Cat2Real，也可選擇 Meta DINOv3。兩組都用 DeepStream NvDCF 追蹤。
 兩者共用 RGB-D 3D 框、ROS 2 和 HTTP/MJPEG 介面。
 
 要[更換 DINOv3 模型](applications/few_shot_detection/BUILD_GUIDE.md#更換-dinov3-模型)，請修改平台 YAML 的 `models.dinov3.model_id`，再執行該平台的下載與建置指令。
@@ -10,7 +10,7 @@ NVIDIA 使用 SAM3 偵測，預設搭配 Cat2Real，也可選擇 Meta DINOv3。�
 |---|---|
 | `./start.sh --setup` | 在 host 建置容器並安裝所選平台的 Python 環境 |
 | `./start.sh` | 啟動並進入容器 |
-| `./setup.sh [intel\|nvidia]` | 在容器內安裝環境。使用 `./setup.sh --env-only nvidia` 可略過 KCF 檢查 |
+| `./setup.sh [intel\|nvidia]` | 在容器內安裝環境。使用 `./setup.sh --env-only nvidia` 可略過 NvDCF 編譯與檢查 |
 | `./build_intel_models.sh --download` | 在 Intel 容器下載並驗證 EfficientSAM3 IR，下載 DINOv3 與 NanoTrack 並匯出 FP16 OpenVINO IR |
 | `./build_nvidia_models.sh --profile standard\|efficient --download` | 在 NVIDIA 容器下載、建置並驗證所選的模型組合 |
 | `./run_camera.sh` | 發布 RGB-D 相機資料 |
@@ -130,8 +130,8 @@ bash drivers/orbbec/build.sh
 
 `--restart-docker` 只在缺少 `nvidia` 時執行一次 `sudo systemctl restart docker`，
 **可能中斷主機上其他容器**。此選項僅適用於本機 systemd 管理的 Docker 預設 socket。
-腳本確認 runtime 可用後，才會建置 `few-shot-detection-kcf:local`、啟動 `isaac-ros` 並執行容器內的 `./setup.sh nvidia`。
-若映像已建好，直接重跑即可，無需刪除映像。
+腳本確認 runtime 可用後，才會建置 `few-shot-detection-nvdcf:local`、啟動 `isaac-ros` 並執行容器內的 `./setup.sh nvidia`。
+此映像包含 DeepStream 9.1。安裝腳本會編譯 NvDCF 橋接程式，原有 SAM3 與 DINO 引擎可沿用。
 
 若要自行安排重啟時間，或重啟後仍出現 `invalid runtime name: nvidia`，可在 Jetson 主機分階段執行。
 
@@ -185,4 +185,4 @@ applications/few_shot_detection/.venv/bin/hf auth login
 
 驗證證據與限制見 [本次移入驗證](docs/few-shot-validation.md)。Suite 原始說明見 [suite-readme](docs/suite-readme.md)。
 
-Intel 與 NVIDIA 的執行流程見[平台架構](docs/platform-architecture.md)，NVIDIA 追蹤參數見 [KCF 說明](docs/kcf-tracking.md)。
+Intel 與 NVIDIA 的執行流程見[平台架構](docs/platform-architecture.md)，NVIDIA 追蹤參數見 [NvDCF 說明](docs/nvdcf-tracking.md)。

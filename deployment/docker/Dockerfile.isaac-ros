@@ -1,3 +1,15 @@
 ARG BASE_IMAGE=advigw/isaac-ros-base-jazzy:1.00
 FROM ${BASE_IMAGE}
 USER root
+
+# Jetson Thor. Build the workspace's tracker with ./setup.sh nvidia after mounting it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl cmake g++ libmosquitto1 libyaml-cpp0.8 \
+    && if [ ! -f /opt/nvidia/deepstream/deepstream-9.1/lib/libnvds_nvmultiobjecttracker.so ]; then \
+        curl -fL --retry 3 -o /tmp/deepstream.deb \
+            https://github.com/NVIDIA/DeepStream/releases/download/v9.1.0/deepstream-9.1_9.1.0-1_arm64.deb \
+        && echo '7e7a08811c49eb95e779f0c16e1f157ef721ade63aa6a2e3845442be29aab7b4  /tmp/deepstream.deb' | sha256sum -c - \
+        && apt-get install -y /tmp/deepstream.deb \
+        && rm -f /tmp/deepstream.deb; \
+    fi \
+    && ldconfig && rm -rf /var/lib/apt/lists/*

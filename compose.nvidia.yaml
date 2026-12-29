@@ -2,7 +2,7 @@ name: few-shot-detection
 
 services:
   isaac-ros:
-    image: few-shot-detection-kcf:local
+    image: few-shot-detection-nvdcf:local
     build:
       dockerfile: Dockerfile.isaac-ros
     runtime: nvidia

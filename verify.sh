@@ -24,8 +24,9 @@ if [[ "${1:-}" == --hardware ]]; then
     exit 0
   fi
   export ROS_DOMAIN_ID=131 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  "$python" "$app/tests/check_nvdcf.py"
   "$python" "$app/tests/check_platform_runtime.py"
   "$python" "$app/tests/check_official_pipeline.py"
   "$python" "$app/tests/check_grounded_trt_pipeline.py"
-  "$python" "$app/tests/check_async_kcf_pipeline.py"
+  "$python" "$app/tests/check_async_nvdcf_pipeline.py"
 fi

@@ -95,7 +95,7 @@ def main():
             assert status['performance'].get('completed_at') is not None, status
             assert bootstrap_frames > 5
             schedule = status['performance']['grounding_schedule']
-            assert schedule['backend'] == 'kcf', schedule
+            assert schedule['backend'] == 'nvdcf', schedule
             assert status['performance']['grounding_schedule']['initializing'] is False
             assert client.get('/api/detections').json['detections']
             assert status['performance']['recognition_source'] == 'pending', status
@@ -125,7 +125,7 @@ def main():
             with node.proposal_tracker.lock:
                 node.proposal_tracker.force_detection = True
             rows = []
-            # At least one next job must start while KCF keeps producing results.
+            # At least one next job must start while NvDCF keeps producing results.
             for _ in range(3):
                 seq = send_frame()
                 status = wait_for(lambda s: s['performance'].get('frame_id') == seq, seconds=10)
@@ -135,7 +135,7 @@ def main():
             for _ in range(2):
                 seq = send_frame()
                 status = wait_for(lambda s: s['performance'].get('frame_id') == seq, seconds=10)
-                assert status['performance']['bbox_source'] == 'kcf'
+                assert status['performance']['bbox_source'] == 'nvdcf'
                 assert client.get('/api/detections').json['detections']
                 rows.append(status['performance'])
             previous_revision = node.object_debug_revision
@@ -147,7 +147,7 @@ def main():
             assert status['performance']['grounding_ipc']['source_frame_id'] < seq
             schedule = status['performance']['grounding_schedule']
             assert schedule['seed_frame_key'][-1] == status['performance']['grounding_ipc']['source_frame_id'], schedule
-            assert schedule['backend'] == 'kcf', schedule
+            assert schedule['backend'] == 'nvdcf', schedule
             assert schedule['replay_frames'] > 0, schedule
             assert status['performance']['recognition_source'] == 'pending', status
             assert dino_entered.wait(5)
@@ -172,13 +172,32 @@ def main():
             visualizations = client.get('/api/object_visualizations').json
             assert visualizations['ready'] and visualizations['objects'], visualizations
             assert visualizations['revision'] > previous_revision, visualizations
-            report = dict(passed=True, bootstrap=bootstrap, kcf_results_during_stalled_sam3=True,
+            # Keep NvDCF looking at a strong visual match, but simulate the
+            # detector rejecting it. No stale box should survive this handoff.
+            def miss(*args, **kwargs):
+                real_detect(*args, **kwargs)
+                return []
+
+            node.grounding_detector.detect = miss
+            with node.proposal_tracker.lock:
+                node.proposal_tracker.force_detection = True
+            miss_frame = send_frame()
+            cleared = wait_for(lambda s: s['performance'].get('bbox_source') == 'sam3'
+                               and s['performance']['grounding_ipc']['source_frame_id'] >= miss_frame,
+                               seconds=10, pump=True)
+            assert not client.get('/api/detections').json['detections']
+            assert cleared['performance']['grounding_schedule']['tracker_contexts'] == 0
+            next_frame = send_frame()
+            wait_for(lambda s: s['performance'].get('frame_id') == next_frame)
+            assert not client.get('/api/detections').json['detections']
+            report = dict(passed=True, bootstrap=bootstrap, nvdcf_results_during_stalled_sam3=True,
+                          cleared_on_detector_miss=True,
                           geometry_before_dino=True, tracking_during_dino=True,
                           rows=rows, geometry=geometry, handoff=status['performance'])
-            output = ARTIFACTS / 'sam3/async_kcf_validation.json'
+            output = ARTIFACTS / 'sam3/async_nvdcf_validation.json'
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(json.dumps(report, indent=2)+'\n')
-            print(json.dumps(dict(passed=True, bootstrap_frames=bootstrap_frames, kcf_results_during_stalled_sam3=True, handoff_frame=seq, report=str(output)), indent=2))
+            print(json.dumps(dict(passed=True, bootstrap_frames=bootstrap_frames, nvdcf_results_during_stalled_sam3=True, handoff_frame=seq, report=str(output)), indent=2))
         finally:
             release.set()
             dino_release.set()

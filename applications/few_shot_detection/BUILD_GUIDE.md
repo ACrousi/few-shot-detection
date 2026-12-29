@@ -91,9 +91,9 @@ Intel 的 `--hardware` 使用 GPU 設定檢查三組模型是否可載入。
 ./setup.sh nvidia
 ```
 
-`./setup.sh nvidia` 安裝 Python 環境後檢查 OpenCV KCF；不再建置自訂 CUDA 函式庫。入口不下載或建置模型。
+`./setup.sh nvidia` 安裝 Python 環境後，使用 CMake 和 CUDA 13 編譯及檢查 DeepStream 9.1 NvDCF 橋接程式。入口不下載或建置模型。
 
-只更新 Python 環境並略過 KCF 檢查可執行 `./setup.sh --env-only nvidia`。GPU ROI 使用預編譯 PyTorch CUDA wheel，不需另外編譯。
+只更新 Python 環境並略過 NvDCF 編譯與檢查可執行 `./setup.sh --env-only nvidia`。GPU ROI 使用預編譯 PyTorch CUDA wheel，不需另外編譯。
 
 NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvision，再使用 [constraints-thor.txt](constraints-thor.txt) 安裝 [requirements.txt](requirements.txt)。可透過 `PYTHON_BIN`、`DINOV3_VENV` 指定 Python 與環境位置。
 
@@ -105,7 +105,7 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 | Cat2Real processor／原始權重 | Transformers | `artifacts/cat2real-dinov3-384/source/` |
 | 商品圖庫 | 依資料夾名稱分類 | `data/gallery/` |
 
-預設 `standard` 的 SAM3 子程序與主程序共用 `.venv`，透過共享影格池傳遞 RGB。KCF 在主程序的 CPU 執行。
+預設 `standard` 的 SAM3 子程序與主程序共用 `.venv`，透過共享影格池傳遞 RGB。NvDCF 在獨立的原生子程序使用 GPU 追蹤。
 
 ### SAM3 與 Meta DINOv3
 
@@ -123,7 +123,7 @@ NVIDIA 的 `platforms/nvidia/setup_env.sh` 先安裝 CUDA 13.0 Torch／torchvisi
 已有權重可省略 `--download`。選擇只對當次指令生效。
 
 - 兩組共用 `artifacts/sam3/vision-fp16-native.ts` 與 `artifacts/sam3/source/`。SAM3 在子程序使用 TensorRT FP16 vision 和 PyTorch FP16 文字與 bbox head。重建 SAM3 會更新兩組共用的引擎。
-- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 KCF。
+- 辨識使用 `artifacts/dinov3-s/source` 的 Meta ViT-S/16 原始權重，匯出至 `artifacts/dinov3-models/<識別碼>/nvidia/512/`。沿用 NVIDIA 的 CUDA ROI、FP32 TensorRT 與 NvDCF。
 
 ### SAM3 與 Cat2Real
 
@@ -153,9 +153,9 @@ Cat2Real 在 Thor 固定使用 FP32，避免 FP16 非有限輸出。SAM3 只編�
 
 SAM3 使用 GPU 前處理，DINO 在同一影格內批次處理 ROI，再以矩陣比對圖庫。3D 框使用 CPU 深度連通區與 Open3D CPU RANSAC 平面擬合。`bbox3d_quantile` 目前部署值為 `0.07`。
 
-GPU ROI 透過 PyTorch CUDA 切片、置中白色補邊與雙線性縮放，輸出 uint8 NHWC，再交給既有批次正規化與模型。無需 `nvcc`、CMake 或自訂 `.so`；平面擬合沿用 Open3D CPU。
+GPU ROI 透過 PyTorch CUDA 切片、置中白色補邊與雙線性縮放，輸出 uint8 NHWC，再交給既有批次正規化與模型。ROI 本身無需額外編譯；平面擬合沿用 Open3D CPU。
 
-`compose.nvidia.yaml` 使用 `deployment/docker/Dockerfile.isaac-ros`，沿用 Isaac ROS base image，不再安裝或編譯 CUDA geometry。
+`compose.nvidia.yaml` 使用 `deployment/docker/Dockerfile.isaac-ros`，在 Isaac ROS base image 安裝 DeepStream 9.1 和建置工具。追蹤器建置與檢查詳見 [NvDCF 說明](../../docs/nvdcf-tracking.md)。
 
 另建並驗證模型，不覆蓋原有單筆引擎：
 
@@ -180,8 +180,8 @@ applications/few_shot_detection/.venv/bin/python applications/few_shot_detection
 | `grounding_box_threshold` | 0.6 | SAM3 偵測門檻 |
 | `grounding_containment_threshold` | 0.5 | 追蹤後去除被包含的小框；0 停用 |
 | `recognition_threshold` | 0.6 | DINO cosine 候選門檻，再以 Lab 色彩相似度選分類 |
-| `tracker_width`／`tracker_height` | 640／384 | 追蹤影像最大寬高，維持原比例 |
-| `kcf_detect_threshold` | 0.5 | NVIDIA 的 OpenCV KCF response 門檻 |
+| `tracker_width`／`tracker_height` | 640／384 | NvDCF 固定追蹤尺寸，寬高需為 32 的倍數 |
+| `nvdcf_config` | `config/nvdcf.yaml` | DeepStream 追蹤設定，路徑相對於應用根目錄 |
 | `nanotrack_score_threshold` | 0.5 | Intel 的 NanoTrack 追蹤信心門檻 |
 | `tracker_max_missed_seconds` | 0.5 | 自最後可見輸出起算的失追寬限秒數，期間隱藏舊框；0.0 停用 |
 | `bbox_smoothing_seconds` | 0.0 | 框移動平均時間視窗（秒）；0.0 停用 |
@@ -195,9 +195,9 @@ applications/few_shot_detection/.venv/bin/python applications/few_shot_detection
 
 背景 3D 量測對每張新處理 RGB 影格提交工作，與 SAM3 偵測間隔無關；忙碌時只保留一份最新待算輸入，相同影格重跑不重複提交。
 
-KCF 參數位於 `config/dinov3_cases.yaml`。追蹤縮放不改變模型裁切及深度處理的原圖座標。
+NvDCF 追蹤信心門檻位於 `config/nvdcf.yaml` 的 `TargetManagement.minTrackerConfidence`，預設為 0.2。追蹤縮放不改變模型裁切及深度處理的原圖座標。
 
-非同步流程先交接 SAM3 框，再更新 DINO 分類，期間前景由 NanoTrack 或 KCF 持續追蹤。交接只更新仍存活的 seed owner，不回退目前框。SAM3 漏偵測不再淘汰追蹤，原生追蹤有效的物件持續保留原 context；失追物件在寬限內隱藏、重試偵測並保留公開 ID。配對是幾何關聯，沒有長期 ReID。
+非同步流程先交接 SAM3 框，再更新 DINO 分類，期間前景由 NanoTrack 或 NvDCF 持續追蹤。交接只更新仍存活的 seed owner，不回退目前框。NVIDIA 在 SAM3 結果交接時移除未配對的舊框，寬限內只保留身分資料供重新配對。Intel 會保留仍有效的 NanoTrack 追蹤。配對是幾何關聯，沒有長期 ReID。
 
 `recognition_margin` 為舊 API 相容欄位，已不影響 Lab 分類，因此未列入 YAML。`score` 是所選參考圖的 DINO 分數；`margin` 回傳值是候選類別間的 Lab 分數差。
 

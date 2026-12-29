@@ -126,17 +126,17 @@ def test_scheduler_reports_nanotrack_timing_and_backend():
         assert rows and source == 'nanotrack'
         assert scheduler.scheduler_metrics()['backend'] == 'nanotrack'
         assert timings.milliseconds()['nanotrack_ms'] is not None
-        assert 'kcf_ms' not in timings.milliseconds()
+        assert 'nvdcf_ms' not in timings.milliseconds()
     finally:
         scheduler.close()
 
 
-def test_intel_validation_does_not_require_kcf(monkeypatch):
+def test_intel_validation_does_not_require_nvdcf(monkeypatch):
     from dinov3_cases.config import default_parameters, validate_parameters
     from dinov3_cases.platforms import load_pipeline
     def fail():
-        raise AssertionError('Intel must not require KCF')
-    monkeypatch.setattr('dinov3_cases.tracking.kcf.check_kcf', fail)
+        raise AssertionError('Intel must not require NvDCF')
+    monkeypatch.setattr('dinov3_cases.platforms.nvidia.nvdcf.check_nvdcf', fail)
     pipeline = load_pipeline('config/platforms/intel.yaml')
     values = {**default_parameters(), **pipeline.tracker_defaults}
     validate_parameters(values.__getitem__)

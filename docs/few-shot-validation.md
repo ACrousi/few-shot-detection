@@ -1,6 +1,6 @@
 # few-shot-detection 移入與驗證（2026-11-16）
 
-> 本文件保留移入當時的歷史驗證。追蹤目前使用 KCF，舊追蹤程式與設定已移除；目前建置及驗證見 [KCF 說明](kcf-tracking.md)。
+> 本文件保留移入當時的歷史驗證。目前建置及驗證見 [NvDCF 說明](nvdcf-tracking.md)。
 
 在 NVIDIA Thor / ARM64 / ROS Jazzy 實機執行。來源為兩個工作目錄的當前內容，
 包含尚未提交的檔案；未修改來源專案，也未複製其 Git 歷史。

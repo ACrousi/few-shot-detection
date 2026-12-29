@@ -25,7 +25,7 @@ def main():
     info=SimpleNamespace(**(meta['info']|{'roi':SimpleNamespace(**meta['info']['roi'])}))
     boxes=[item['bbox'] for item in meta['detections']]
     from dinov3_cases.geometry.depth_bbox import ProjectionRayCache, attach_bboxes3d
-    from dinov3_cases.tracking.kcf import KCF
+    from dinov3_cases.platforms.nvidia.nvdcf import NvDCF
     from dinov3_cases.api.visualization import render_display_overlay
     report=dict(scope='Identical saved-input stage timing, not live camera end-to-end latency',capture_stamps=meta.get('stamps'),stages={})
     stages=report['stages']
@@ -55,12 +55,12 @@ def main():
         return items
 
     stages["bbox3d_convex_hull_obb"] = median_ms(measure_obb)
-    tracker=KCF();serial=[0]
+    tracker=NvDCF();serial=[0]
     try:
         tracker.update(rgb,0,[dict(item) for item in meta['detections']])
         def measure():
             serial[0]+=1;return tracker.update(rgb,serial[0])
-        stages['kcf_cpu']=median_ms(measure,15)
+        stages['nvdcf_gpu']=median_ms(measure,15)
     finally:tracker.close()
     overlay=render_display_overlay(rgb,meta['detections'],info)
     stages['image_overlay']=median_ms(lambda: render_display_overlay(rgb,meta['detections'],info),15)

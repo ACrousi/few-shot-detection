@@ -27,6 +27,8 @@ class _TrackerReaper:
         self.start_lock = threading.Lock()
 
     def retire(self, tracker):
+        if tracker is None:  # Empty detection batches have no native context.
+            return
         with self.start_lock:
             if self.thread is None:
                 self.thread = threading.Thread(target=self._run, name='tracker-cleanup', daemon=True)
@@ -65,9 +67,12 @@ class _Tracks:
     Native IDs are local to each context. Hidden owners retain metadata and their
     last-seen monotonic time until the miss grace expires; they are never rendered.
     """
-    def __init__(self, contexts=(), *, max_missed_seconds=1.0, now=None, last_seen=None, retire=None):
+    def __init__(self, contexts=(), *, max_missed_seconds=1.0, now=None, last_seen=None,
+                 retire=None, unconfirmed=()):
         self.retire = retire or (lambda tracker: tracker.close())
         self.contexts = list(contexts)
+        # ID recovery only. No native output can make these objects visible again.
+        self.unconfirmed = {p['track_id']: p for p in unconfirmed}
         self.proposals = [p for tracker in self.contexts for p in tracker.proposals]
         self.max_missed_seconds = max_missed_seconds
         self.last_seen = dict(last_seen or {})
@@ -80,8 +85,9 @@ class _Tracks:
     @property
     def hidden(self):
         visible = {p['track_id'] for p in self.proposals}
-        return [dict(p) for tracker in self.contexts for p in tracker.metadata.values()
-                if 'track_id' in p and p['track_id'] not in visible]
+        hidden = [dict(p) for tracker in self.contexts for p in tracker.metadata.values()
+                  if 'track_id' in p and p['track_id'] not in visible]
+        return [*hidden, *self.unconfirmed.values()]
 
     @property
     def owned(self):
@@ -104,6 +110,7 @@ class _Tracks:
             else:
                 self.retire(tracker)
         self.contexts = retained
+        self.unconfirmed = {key: by_id[key] for key in self.unconfirmed if key in by_id}
         self.proposals = [p for p in proposals if p['track_id'] in visible]
         self.last_seen = {key: value for key, value in self.last_seen.items() if key in by_id}
 
@@ -127,6 +134,7 @@ class _Tracks:
         for tracker in self.contexts:
             self.retire(tracker)
         self.contexts = []
+        self.unconfirmed.clear()
         self.proposals = []
         self.last_seen = {}
 
@@ -135,17 +143,18 @@ class AsyncProposals:
     """Keep live tracking running while a detector generation is prepared.
 
     Associate generations only after both reach the same live frame. Matched
-    tracks switch to the candidate; unmatched visible tracks keep their original
-    context while native tracking remains valid. Hidden tracks keep their
-    context for the configured grace in seconds. Replay uses the
-    newest admitted image, without frame history.
+    tracks switch to the candidate. Platforms requiring a detection match
+    retain only identity metadata for misses. Other platforms can keep tracking
+    unmatched owners in their original context. Replay uses the latest image.
     """
     def __init__(self, *, factory, backend, wake=None, containment_threshold=0.0,
-                 max_missed_seconds=1.0, defer_recognition=False, model_timings=None):
+                 max_missed_seconds=1.0, defer_recognition=False, model_timings=None,
+                 require_detection_match=False):
         if not 0 <= containment_threshold <= 1:
             raise ValueError('containment_threshold must be in [0, 1]')
         validate_missed_seconds(max_missed_seconds)
         self.max_missed_seconds = max_missed_seconds
+        self.require_detection_match = require_detection_match
         self.defer_recognition = defer_recognition
         self.model_timings = model_timings
         self.geometry_ready = threading.Event()
@@ -216,25 +225,30 @@ class AsyncProposals:
                 if self.closed or self.version != version:
                     return
             create_started = time.monotonic()
-            candidate = self.factory()
+            # An empty detector result can clear the overlay immediately. Do
+            # not wait for GPU process startup and a seed frame with no targets.
+            if proposals or not self.require_detection_match:
+                candidate = self.factory()
             created_at = time.monotonic()
-            candidate.update(pixels, serial, proposals)
+            if candidate is not None:
+                candidate.update(pixels, serial, proposals)
             seeded_at = time.monotonic()
             with self.lock:
                 if self.closed or self.version != version:
                     return
                 replay_serial, replay_image = self.latest
-            if replay_serial != serial:
+            replayed = candidate is not None and replay_serial != serial
+            if replayed:
                 candidate.update(replay_image, replay_serial)
             with self.lock:
                 if self.closed or self.version != version:
                     return
-                self.ready = (candidate, metrics, recognition)
+                self.ready = (candidate, metrics, recognition, replay_serial)
                 candidate = None
                 published = True
                 self.last_replay = dict(seed_frame_key=seed_key, ready_frame_id=replay_serial,
                                         catchup_skipped_frames=max(0, replay_serial-serial-1),
-                                        replay_frames=int(replay_serial != serial),
+                                        replay_frames=int(replayed),
                                         candidate_create_ms=(created_at-create_started)*1000,
                                         candidate_seed_ms=(seeded_at-created_at)*1000,
                                         candidate_catchup_ms=(time.monotonic()-seeded_at)*1000,
@@ -366,42 +380,68 @@ class AsyncProposals:
         result = None
         lost = False
         if self.active is not None:
-            if self.model_timings is not None and changed and self.active.contexts:
-                with self.model_timings.measure(self.backend, frame_key):
+            try:
+                if self.model_timings is not None and changed and self.active.contexts:
+                    with self.model_timings.measure(self.backend, frame_key):
+                        self.active.update(pixels, serial, now)
+                else:
                     self.active.update(pixels, serial, now)
-            else:
-                self.active.update(pixels, serial, now)
+            except Exception:
+                # A failed bridge is closed and cannot be updated again. The
+                # detached candidate also owns a process until it is retired.
+                self.active.close()
+                self.active = None
+                if ready is not None:
+                    self._reaper.retire(ready[0])
+                with self.lock:
+                    self.force_detection = True
+                raise
             self.identities.forget(self.active.expired)
             result = self.active.proposals, self.backend
             lost = bool(self.active.newly_lost)
 
         if ready is not None:
-            candidate, metrics, recognition = ready
+            candidate, metrics, recognition, ready_serial = ready
             try:
-                ready_serial = candidate.frame_key
-                candidate.update(pixels, serial)
-                candidate.proposals, matches, retained = self.identities.assign_handoff(
-                    candidate.proposals,
-                    self.active.proposals if self.active is not None else [],
-                    self.active.hidden if self.active is not None else [],
-                    self.containment_threshold)
+                if candidate is not None:
+                    candidate.update(pixels, serial)
+                visible = self.active.proposals if self.active is not None else []
+                hidden = self.active.hidden if self.active is not None else []
+                if self.require_detection_match:
+                    # Old predictions may have locked onto the background. Use
+                    # them for association but never let them suppress new boxes.
+                    visible, hidden = [], [*visible, *hidden]
+                assigned, matches, retained = self.identities.assign_handoff(
+                    candidate.proposals if candidate is not None else [],
+                    visible, hidden, self.containment_threshold)
                 if self.defer_recognition:
                     for index, previous in matches.items():
-                        item = candidate.proposals[index]
+                        item = assigned[index]
                         if item.get('recognition_pending'):
                             item.update({k: previous[k] for k in _CLASSIFICATION_FIELDS if k in previous})
-                candidate.metadata = {item['tracker_id']: dict(item) for item in candidate.proposals}
-                # Move unmatched owners intact; native contexts cannot transfer
-                # individual tracker handles between generations.
                 contexts = []
+                if candidate is not None:
+                    candidate.proposals = assigned
+                    candidate.metadata = {item['tracker_id']: dict(item) for item in assigned}
+                    contexts.append(candidate)
                 last_seen = {}
+                unconfirmed = []
                 if self.active is not None:
-                    self.active.keep(retained)
-                    last_seen = self.active.last_seen
-                    contexts, self.active.contexts = self.active.contexts, []
+                    if self.require_detection_match:
+                        # Preserve the last visible time across repeated misses.
+                        # Only a new detector match can restore this ID.
+                        unconfirmed = retained
+                        last_seen = {p['track_id']: self.active.last_seen[p['track_id']]
+                                     for p in retained}
+                        self.active.close()
+                    else:
+                        self.active.keep(retained)
+                        last_seen = self.active.last_seen
+                        contexts.extend(self.active.contexts)
+                        self.active.contexts = []
                 self.active = _Tracks(
-                    [candidate, *contexts], max_missed_seconds=self.max_missed_seconds,
-                    now=now, last_seen=last_seen, retire=self._reaper.retire)
+                    contexts, max_missed_seconds=self.max_missed_seconds, now=now,
+                    last_seen=last_seen, retire=self._reaper.retire, unconfirmed=unconfirmed)
                 self.last_metrics = metrics
                 if recognition is not None:
                     self.last_recognition = recognition
@@ -410,6 +450,8 @@ class AsyncProposals:
                 result = self.active.proposals, 'sam3'
             except BaseException:
                 self._reaper.retire(candidate)
+                with self.lock:
+                    self.force_detection = True
                 raise
 
         if recognized is not None:
@@ -418,7 +460,6 @@ class AsyncProposals:
                 self.last_recognition = recognition
 
         if result is not None:
-            # SAM3 misses never retire healthy native tracks.
             self._filter(handoff=ready is not None)
             result = self.active.proposals, result[1]
 

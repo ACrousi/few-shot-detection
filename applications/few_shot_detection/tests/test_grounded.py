@@ -426,8 +426,8 @@ def test_web_settings_accept_interval_and_reject_invalid_values(tmp_path, monkey
     from unittest.mock import Mock
     from dinov3_cases.api.routes import create_app
 
-    check_kcf = Mock()
-    monkeypatch.setattr("dinov3_cases.tracking.kcf.check_kcf", check_kcf)
+    check_nvdcf = Mock()
+    monkeypatch.setattr("dinov3_cases.platforms.nvidia.nvdcf.check_nvdcf", check_nvdcf)
 
     node = SimpleNamespace(
         gallery_dir=tmp_path, capture_camera=Mock(), lock=threading.Lock(), image_changed=threading.Event(),
@@ -436,12 +436,12 @@ def test_web_settings_accept_interval_and_reject_invalid_values(tmp_path, monkey
                                 recognition_threshold=0.75, margin=0.05,
                                 detection_interval=1),
         grounding_detector=SimpleNamespace(validate_prompt=Mock()),
-        clear_object_debug=Mock(), param=lambda name: "kcf.yaml",
+        clear_object_debug=Mock(), param=lambda name: "nvdcf.yaml",
     )
     client = create_app(node).test_client()
     response = client.post("/api/grounding", json={"detection_interval": 5})
     assert response.status_code == 200
-    check_kcf.assert_not_called()
+    check_nvdcf.assert_not_called()
     assert response.json["grounding"]["detection_interval"] == 5
     assert node.generation == 1
     for value in (-1, True, float("inf"), "5"):

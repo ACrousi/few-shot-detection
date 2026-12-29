@@ -10,18 +10,18 @@ from dinov3_cases.platforms.nvidia.preprocessing import prepare_cat2real_image
 from dinov3_cases.runtime import PROJECT
 
 @pytest.mark.parametrize('profile,tracker', [
-    ('intel', 'nanotrack'), ('intel-gpu', 'nanotrack'), ('nvidia', 'kcf'),
+    ('intel', 'nanotrack'), ('intel-gpu', 'nanotrack'), ('nvidia', 'nvdcf'),
 ])
 def test_live_tracker_selection(profile, tracker):
     with load_pipeline(f'config/platforms/{profile}.yaml') as pipeline:
         assert isinstance(pipeline, LivePipeline)
         assert pipeline.status()['tracker_backend'] == pipeline.tracker_backend == tracker
         assert callable(pipeline.tracker_factory)
-        if tracker == 'kcf':
-            from dinov3_cases.tracking.kcf import KCF
-            tracker_context = pipeline.tracker_factory(pipeline.tracker_defaults.__getitem__)()
-            assert isinstance(tracker_context, KCF)
-            tracker_context.close()
+        if tracker == 'nvdcf':
+            from dinov3_cases.platforms.nvidia.nvdcf import NvDCF
+            factory = pipeline.tracker_factory(pipeline.tracker_defaults.__getitem__)
+            assert factory.func is NvDCF
+            assert factory.keywords == dict(config='config/nvdcf.yaml', width=640, height=384)
 
 
 def test_unsupported_platform_rejected_before_vendor_imports():

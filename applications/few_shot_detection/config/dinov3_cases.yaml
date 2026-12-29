@@ -99,14 +99,15 @@ dinov3_cases:
     # ======================================================================
     # 4. Tracking and box smoothing
     # ======================================================================
-    # NVIDIA only. CPU OpenCV KCF, one tracker per object. Restart to apply.
-    # Maximum tracking image size; original aspect ratio is preserved.
-    kcf_detect_threshold: 0.5
+    # NVIDIA only. DeepStream NvDCF. Relative paths use the application root.
+    nvdcf_config: config/nvdcf.yaml
+    # Fixed tracker dimensions, multiples of 32. Restart to apply.
     tracker_width: 640
     tracker_height: 384
     # Intel only. NanoTrack hides candidates below this confidence.
     # nanotrack_score_threshold: 0.5
-    # Both platforms keep valid tracks across missed detections.
+    # NVIDIA hides unmatched boxes at the next SAM3 handoff, even if NvDCF
+    # still reports high confidence. Intel keeps valid NanoTrack predictions.
     # Keep occluded tracks hidden for this many seconds since last visible output.
     # 0.0 disables grace. Restart to apply.
     # Failed tracker updates stay hidden; SAM3 reacquires or the grace expires.

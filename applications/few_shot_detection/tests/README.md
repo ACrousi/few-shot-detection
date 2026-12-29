@@ -1,6 +1,6 @@
 # 測試與診斷
 
-測試涵蓋目前的 SAM3、KCF、Cat2Real、3D 深度框、圖庫、ROS 與 HTTP／MJPEG 流程。下列指令均從工作區根目錄執行。
+測試涵蓋目前的 SAM3、NvDCF、Cat2Real、3D 深度框、圖庫、ROS 與 HTTP／MJPEG 流程。下列指令均從工作區根目錄執行。
 
 本次套件重整後：**472 通過、0 失敗**（15.08 秒）；[完整結構與驗證紀錄](../../docs/PYTHON_PACKAGE_REFACTOR.md)。下方舊清理數據保留作為歷史基準。
 
@@ -29,7 +29,8 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 applications/few_shot_detection/.venv/bin/pytho
 | 範圍 | 測試 |
 | --- | --- |
 | 啟動設定、參數邊界與 prompt 正規化 | `test_config.py` |
-| KCF 非同步交接、DINO 延後分類、失追／漏偵測與資源回收 | `test_async_tracker.py` |
+| NvDCF 子程序、共享記憶體、座標還原與信心門檻 | `test_nvdcf.py` |
+| NvDCF 非同步交接、DINO 延後分類、失追／漏偵測與資源回收 | `test_async_tracker.py` |
 | 幾何配對、公開 ID、生命週期與框平滑 | `test_tracking.py` |
 | SAM3 prompt、官方前處理、原圖框與分數 | `test_sam3.py` |
 | Cat2Real 前處理、patch 特徵、圖庫與 DINO／Lab 分類 | `test_cat2real.py`、`test_patches.py`、`test_reference_gallery.py`、`test_grounded.py`、`test_lab_similarity.py` |
@@ -55,11 +56,12 @@ node --test applications/few_shot_detection/tests/test_images_ui.cjs application
 export LD_LIBRARY_PATH="$PWD/applications/few_shot_detection/.venv/lib/python3.12/site-packages/tensorrt_libs:/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_gpu_environment.py
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_official_pipeline.py
-applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_async_kcf_pipeline.py
+applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_nvdcf.py
+applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_async_nvdcf_pipeline.py
 applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/tests/check_grounded_trt_pipeline.py
 ```
 
-`check_official_pipeline.py` 檢查 FP32 bbox、1–4 類別、Cat2Real 圖庫、IPC parity 與模型來源；`check_async_kcf_pipeline.py` 驗證 DINO 阻塞時仍先輸出框並持續追蹤；`check_grounded_trt_pipeline.py` 檢查 HTTP／ROS 與繪圖阻塞時的框發布。共同測試影像為 `artifacts/validation/person.jpg`。
+`check_official_pipeline.py` 檢查 FP32 bbox、1–4 類別、Cat2Real 圖庫、IPC parity 與模型來源；`check_async_nvdcf_pipeline.py` 驗證 DINO 阻塞時仍先輸出框並持續追蹤；`check_grounded_trt_pipeline.py` 檢查 HTTP／ROS 與繪圖阻塞時的框發布。共同測試影像為 `artifacts/validation/person.jpg`。
 
 模型數值驗證使用 `applications/few_shot_detection/.venv/bin/python applications/few_shot_detection/build_models.py --validate-only`；不會重新編譯，但會更新 validation／metadata，請先保存需要保留的報告。
 

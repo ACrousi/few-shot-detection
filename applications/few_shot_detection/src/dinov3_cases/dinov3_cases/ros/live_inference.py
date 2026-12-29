@@ -10,7 +10,7 @@ from dinov3_cases.recognition.gallery_matching import recognize_objects
 from dinov3_cases.recognition.diagnostics import ObjectVisualizationSnapshot
 
 
-def run_live_inference(node, pipeline):
+def run_live_inference(node, pipeline, *, require_detection_match=False):
     try:
         pipeline.load_models()
         tracker_factory = pipeline.tracker_factory(node.param)
@@ -48,6 +48,7 @@ def run_live_inference(node, pipeline):
         wake=node.image_changed.set,
         factory=tracker_factory,
         backend=tracker_backend,
+        require_detection_match=require_detection_match,
         containment_threshold=node.param("grounding_containment_threshold"),
         max_missed_seconds=node.param("tracker_max_missed_seconds"),
         defer_recognition=True,

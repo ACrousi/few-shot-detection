@@ -11,7 +11,7 @@ def test_first_result_and_context_change_start_a_new_measurement():
     assert rate.update(20.5, "upload") == pytest.approx(2)
 
 
-def test_sam3_kcf_cycle_uses_total_elapsed_time_not_average_instant_fps():
+def test_sam3_nvdcf_cycle_uses_total_elapsed_time_not_average_instant_fps():
     rate = ResultRate()
     rate.update(0.0, 1)
     now = 0.0
@@ -50,7 +50,7 @@ def test_nonincreasing_clock_restarts_measurement():
 
 def test_model_timings_keep_latest_success_while_busy_or_failed():
     now = [10.0]
-    timings = ModelTimings(tracker='kcf', clock=lambda: now[0])
+    timings = ModelTimings(tracker='nvdcf', clock=lambda: now[0])
     assert not timings.snapshot()['dinov3']['valid']
     with timings.measure('dinov3', (2, 40)):
         now[0] += .25
@@ -68,7 +68,7 @@ def test_model_timings_keep_latest_success_while_busy_or_failed():
 
 
 def test_old_context_completion_does_not_replace_new_model_timings():
-    timings = ModelTimings(tracker='kcf')
+    timings = ModelTimings(tracker='nvdcf')
     old = timings.set_context('camera')
     with timings.measure('sam3', (0, 10), old):
         new = timings.set_context('upload')

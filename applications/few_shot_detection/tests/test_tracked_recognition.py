@@ -1,4 +1,4 @@
-"""Single-shot seed recognition and KCF classification/diagnostic lifetime."""
+"""Single-shot seed recognition and NvDCF classification/diagnostic lifetime."""
 from unittest.mock import Mock
 
 import numpy as np
@@ -106,12 +106,12 @@ def test_node_worker_encodes_on_handoff_and_keeps_diagnostics_on_recognition_fra
             classified.clear()
             classified.update(zip(positions, items))
         return [dict(classified[x], bbox=proposal(x)['bbox']) for x in positions], (
-            'sam3' if new_set or index == 0 else 'kcf')
+            'sam3' if new_set or index == 0 else 'nvdcf')
 
     scheduler.update.side_effect = proposal_update
     parameters = dict(platform_config='config/platforms/nvidia.yaml', engine_path='unused', grounding_engine_path='unused',
                       grounding_worker_python='unused', grounding_ipc_timeout=1.,
-                      kcf_detect_threshold=0.5, tracker_width=640, tracker_height=384,
+                      nvdcf_config='config/nvdcf.yaml', tracker_width=640, tracker_height=384,
                       tracker_max_missed_seconds=1.0,
                       grounding_max_detections=20,
                       grounding_containment_threshold=.95,
@@ -126,7 +126,7 @@ def test_node_worker_encodes_on_handoff_and_keeps_diagnostics_on_recognition_fra
         grounding_settings=dict(prompt='box.', box_threshold=.1, detection_interval=10,
                                 recognition_threshold=.75, margin=.05),
         bbox_smoother=BBoxSmoother(1), depth_inputs_for=lambda _: None,
-        performance={}, model_timings=ModelTimings(tracker='kcf'),
+        performance={}, model_timings=ModelTimings(tracker='nvdcf'),
         pending_render=None, pending_publication=None,
         object_debug_revision=0, object_debug_snapshot=None,
         render_changed=threading.Event(), publish_changed=threading.Event(),

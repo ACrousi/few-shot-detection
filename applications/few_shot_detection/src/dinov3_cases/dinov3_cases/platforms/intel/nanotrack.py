@@ -1,7 +1,7 @@
 """NanoTrack v3: shared OpenVINO sessions, independent per-object templates.
 
 Crop/decoding follows SiamTrackers NanoTrack configv3 (stride 16, 15x15 grid).
-Contexts implement the same scheduler contract as KCF: RGB in, source XYXY out.
+Contexts implement the shared scheduler contract: RGB in, source XYXY out.
 """
 from pathlib import Path
 

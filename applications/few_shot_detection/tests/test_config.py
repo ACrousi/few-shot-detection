@@ -45,18 +45,17 @@ def test_bbox3d_seconds_lifetime_is_independent_of_fps(fps, seconds):
 
 
 @pytest.mark.parametrize('interval', [0.0, .1, 1.0])
-def test_kcf_is_required_at_every_detection_interval(interval):
+def test_nvdcf_is_required_at_every_detection_interval(interval):
     from unittest.mock import patch
     values = {**default_parameters(), 'grounding_detection_interval': interval}
     from dinov3_cases.platforms import load_pipeline
     with load_pipeline('config/platforms/nvidia.yaml') as pipeline:
         values.update(pipeline.tracker_defaults)
         validate_parameters(values.__getitem__)
-        with patch('dinov3_cases.tracking.kcf.check_kcf') as check:
+        with patch('dinov3_cases.platforms.nvidia.nvdcf.check_nvdcf') as check:
             pipeline.validate_tracker(values.__getitem__)
-    check.assert_called_once_with()
-    assert 'kcf_max_missed_detections' not in values
-    assert 'kcf_max_missed_frames' not in values
+    check.assert_called_once_with('config/nvdcf.yaml')
+    assert 'tracker_max_missed_seconds' in values
     assert 'bbox_smoothing_frames' not in values
 
 

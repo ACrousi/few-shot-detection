@@ -45,6 +45,7 @@ def test_compose_configuration(app, alias):
         assert 'runtime' not in service and 'privileged' not in service
     else:
         assert build['dockerfile'] == 'Dockerfile.isaac-ros'
+        assert service['image'] == 'few-shot-detection-nvdcf:local'
         assert service['runtime'] == 'nvidia'
         assert service['healthcheck']['start_period'] == '5s'
         assert 'device_cgroup_rules' not in service
@@ -260,7 +261,9 @@ def test_setup_installs_application_recipe(tmp_path, app, env_only):
         "    p = pathlib.Path(sys.argv[-1]) / 'bin'; p.mkdir(parents=True, exist_ok=True)\n"
         "    (p / 'python').symlink_to(pathlib.Path(__file__).resolve())\n")
     python.chmod(0o755)
-    env = dict(os.environ, PYTHON_BIN=str(python), DINOV3_VENV=str(venv), CALLS=str(calls))
+    (tmp_path / 'cmake').symlink_to(python)
+    env = dict(os.environ, PYTHON_BIN=str(python), DINOV3_VENV=str(venv), CALLS=str(calls),
+               PATH=f"{tmp_path}:{os.environ['PATH']}")
     result = subprocess.run(['bash', str(ROOT / 'setup.sh'), *(['--env-only'] if env_only else []), app],
                             env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -269,14 +272,20 @@ def test_setup_installs_application_recipe(tmp_path, app, env_only):
     requirements = 'requirements-intel.txt' if app == 'intel' else 'requirements.txt'
     assert Path(install[install.index('-r') + 1]) == APP / requirements
     assert any(str(APP) in args for args in invocations)
+    builds = [args for args in invocations if args[0] in ('-S', '--build')]
+    if app == 'intel' or env_only:
+        assert not builds
+    else:
+        assert builds == [['-S', str(APP / 'native'), '-B', str(APP / 'build/nvdcf'), '-DCMAKE_BUILD_TYPE=Release'],
+                          ['--build', str(APP / 'build/nvdcf'), '--parallel']]
     if app == 'intel':
         assert all(c[0] == '-I' for c in invocations)
-        assert 'check_kcf' not in calls.read_text()
+        assert 'check_nvdcf' not in calls.read_text()
         assert (venv / 'few-shot-platform').read_text().strip() == 'intel'
     elif env_only:
-        assert 'check_kcf' not in calls.read_text()
+        assert 'check_nvdcf' not in calls.read_text()
     else:
-        assert 'check_kcf' in invocations[-1][-1]
+        assert 'check_nvdcf' in invocations[-1][-1]
 
 
 @pytest.mark.skipif(not Path('/opt/ros/jazzy/setup.bash').is_file(), reason='ROS Jazzy required')

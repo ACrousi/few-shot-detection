@@ -131,7 +131,7 @@ def test_invalid_upload_batch_does_not_publish_partial_gallery(service):
 @pytest.mark.parametrize("profile, size, tracker, model, detector", [
     ("intel", 512, "nanotrack", "facebook/dinov3-vits16-pretrain-lvd1689m",
      "rajeshgangireddy/EfficientSAM3_OpenVINO"),
-    ("nvidia", 384, "kcf", "zhanganyi88/Cat2Real-DINOv3-384", "facebook/sam3"),
+    ("nvidia", 384, "nvdcf", "zhanganyi88/Cat2Real-DINOv3-384", "facebook/sam3"),
 ])
 def test_web_reports_selected_models(service, profile, size, tracker, model, detector):
     from dinov3_cases.platforms import load_pipeline

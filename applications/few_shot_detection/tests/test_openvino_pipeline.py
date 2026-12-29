@@ -64,7 +64,7 @@ from dinov3_cases import live_state
 parameters = {**default_parameters(), **p.tracker_defaults}
 validate_parameters(parameters.__getitem__)
 p.validate_tracker(parameters.__getitem__)
-assert 'dinov3_cases.tracking.kcf' not in sys.modules
+assert 'dinov3_cases.platforms.nvidia.nvdcf' not in sys.modules
 assert 'torch' not in sys.modules
 assert not any(n.startswith('dinov3_cases.platforms.nvidia') for n in sys.modules)
 '''

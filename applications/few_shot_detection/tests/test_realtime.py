@@ -15,14 +15,14 @@ def test_model_timings_topic_contains_only_latest_milliseconds():
     import json
     from dinov3_cases.timing import ModelTimings
 
-    timings = ModelTimings(tracker='kcf')
+    timings = ModelTimings(tracker='nvdcf')
     with timings.measure('sam3', (3, 27)) as result:
         result['duration_ms'] = 145.6
     node = SimpleNamespace(model_timings=timings, model_timings_pub=Mock())
     FewShotDetectionNode.publish_model_timings(node)
     message = node.model_timings_pub.publish.call_args.args[0]
     payload = json.loads(message.data)
-    assert payload == {'kcf_ms': None, 'dinov3_ms': None, 'sam3_ms': 145.6}
+    assert payload == {'nvdcf_ms': None, 'dinov3_ms': None, 'sam3_ms': 145.6}
     with timings.measure('sam3', (3, 28)):
         FewShotDetectionNode.publish_model_timings(node)
         assert json.loads(node.model_timings_pub.publish.call_args.args[0].data) == payload

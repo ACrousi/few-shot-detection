@@ -34,7 +34,7 @@ def test_build_matches_runtime(tmp_path, monkeypatch, profile, model_id, selecti
         assert args.detector_path == tmp_path / pipeline.detector_path.relative_to(PROJECT / 'artifacts')
         assert pipeline.dino == settings('nvidia', args.config)
         assert pipeline.dino.model_id == model_id
-        assert pipeline.tracker_backend == 'kcf'
+        assert pipeline.tracker_backend == 'nvdcf'
 
 
 def test_efficient_reuses_standard_sam3_worker_and_selects_meta_encoder(monkeypatch):

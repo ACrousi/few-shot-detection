@@ -36,10 +36,10 @@ def test_node_submits_each_rgb_independently_of_grounding(tmp_path, grounding_in
     scheduler = Mock(recognition_error=None, last_recognition=recognition, last_metrics={}, lock=threading.Lock())
     scheduler.has_result.return_value = True
     scheduler.scheduler_metrics.return_value = {}
-    scheduler.update.return_value = ([dict(bbox=[20, 20, 60, 40], label='medicine', score=.9)], 'kcf')
+    scheduler.update.return_value = ([dict(bbox=[20, 20, 60, 40], label='medicine', score=.9)], 'nvdcf')
     params = dict(platform_config='config/platforms/nvidia.yaml', engine_path='unused', grounding_engine_path='unused',
                   grounding_worker_python='unused', grounding_ipc_timeout=1.,
-                  kcf_detect_threshold=0.5, tracker_width=640, tracker_height=384,
+                  nvdcf_config='config/nvdcf.yaml', tracker_width=640, tracker_height=384,
                   tracker_max_missed_seconds=1.0,
                       grounding_max_detections=20,
                       grounding_containment_threshold=.95,
@@ -47,7 +47,7 @@ def test_node_submits_each_rgb_independently_of_grounding(tmp_path, grounding_in
                   grounding_min_bbox_area=0, pose_enabled=True)
     from dinov3_cases.timing import ModelTimings
     node = SimpleNamespace(set_readiness=Mock(), readiness_lock=threading.Lock(),
-        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='kcf'),
+        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='nvdcf'),
         lock=threading.Lock(), generation=0, source='camera', gallery_dir=tmp_path,
         frame=Image(width=100, height=80, header=Header(frame_id='camera')), frame_seq=1,
         camera_received_at=time.monotonic(), stop=threading.Event(), image_changed=threading.Event(),
@@ -112,7 +112,7 @@ def coalescing_node(tmp_path):
         flags['proposals'] = False
         scheduler.force_detection = False
         return ([dict(bbox=[20, 20, 60, 40], track_id=1, label=label[0], score=.9,
-                      detection_label='box')], 'kcf')
+                      detection_label='box')], 'nvdcf')
 
     scheduler.update.side_effect = proposals
     boxes = Mock()
@@ -124,13 +124,13 @@ def coalescing_node(tmp_path):
 
     boxes.update.side_effect = depth_update
     params = dict(platform_config='config/platforms/nvidia.yaml', engine_path='unused', grounding_engine_path='unused', grounding_worker_python='unused',
-                  grounding_ipc_timeout=1., kcf_detect_threshold=0.5, tracker_width=640, tracker_height=384, tracker_max_missed_seconds=1.0,
+                  grounding_ipc_timeout=1., nvdcf_config='config/nvdcf.yaml', tracker_width=640, tracker_height=384, tracker_max_missed_seconds=1.0,
                   grounding_containment_threshold=.8, grounding_max_detections=20,
                   grounding_min_bbox_width=0, grounding_min_bbox_height=0, grounding_min_bbox_area=0,
                   pose_enabled=True)
     from dinov3_cases.timing import ModelTimings
     node = SimpleNamespace(set_readiness=Mock(), readiness_lock=threading.Lock(),
-        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='kcf'),
+        readiness=dict(state="ready"), model_timings=ModelTimings(tracker='nvdcf'),
         lock=threading.Lock(), generation=0, source='camera', gallery_dir=tmp_path,
         frame=Image(width=100, height=80, header=Header(frame_id='camera')), frame_seq=1,
         camera_received_at=time.monotonic(), frame_pool=SharedFramePool(),
@@ -218,7 +218,7 @@ def test_roi_filters_sam3_and_moving_tracks_while_outputs_keep_original_image(co
         assert pixels.shape == (80, 100, 3)
         proposals, _ = detect(pixels)
         seeds.append(proposals)
-        return ([inside, outside] if token[1] == 1 else [outside]), 'kcf'
+        return ([inside, outside] if token[1] == 1 else [outside]), 'nvdcf'
 
     scheduler.update.side_effect = update
 

@@ -4,7 +4,7 @@
 
 ## 現用流程
 
-部署入口為 `ros/node.py:main`；SAM3、KCF、Cat2Real、深度量測與 HTTP
+部署入口為 `ros/node.py:main`；SAM3、NvDCF、Cat2Real、深度量測與 HTTP
 共用節點狀態。`config.py` 定義程式預設值與啟動驗證，部署覆寫在
 [config/dinov3_cases.yaml](../../../config/dinov3_cases.yaml)。網頁設定不寫回 YAML。
 

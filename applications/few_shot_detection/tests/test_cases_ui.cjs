@@ -20,7 +20,7 @@ async function page(detections = []) {
   const state = {
     cases: ['apple'], selected: 'apple', status: 'SAM3 → DINOv3', camera_connected: true,
     source: 'camera', overlay_ready: true, camera_topic: '/camera/image', camera_fps: 30,
-    tracker_backend: 'kcf', model_id: 'DINOv3', grounding_model_id: 'SAM3',
+    tracker_backend: 'nvdcf', model_id: 'DINOv3', grounding_model_id: 'SAM3',
   };
   const context = vm.createContext({
     document: {getElementById: el, createElement: element},

@@ -15,7 +15,7 @@ ros2 topic echo /medicine_recognition/model_timings std_msgs/msg/String
 topic 的 JSON 含三個耗時欄位，單位為 ms。下方為 NVIDIA 範例。Intel 的追蹤欄位為 `nanotrack_ms`。
 
 ```json
-{"kcf_ms": 23.3, "dinov3_ms": 205.7, "sam3_ms": 219.8}
+{"nvdcf_ms": 23.3, "dinov3_ms": 205.7, "sam3_ms": 219.8}
 ```
 
 `/api/status` 的 `model_timings` 使用相同格式。尚無成功樣本時數值為 `null`，
@@ -69,8 +69,8 @@ MJPEG 與 raw Image 的頻寬可能較高；實際 CPU、頻寬及端到端延�
 
 ## 追蹤與交接
 
-Intel 使用 NanoTrack v3 OpenVINO（GPU FP16 或 CPU FP32），共用模型並為每個目標快取模板；NVIDIA 使用 CPU OpenCV KCF。Intel 的 `nanotrack_score_threshold` 預設 0.5，低於門檻不更新位置。追蹤失敗立即隱藏框，`tracker_max_missed_seconds` 保留 metadata 與公開 ID 至寬限結束。失追會提前要求 SAM3；仍有隱藏物件時，重試間隔為 `min(grounding_detection_interval, tracker_max_missed_seconds / 3)`，且只在新影格及背景空閒時提交。
+Intel 使用 NanoTrack v3 OpenVINO（GPU FP16 或 CPU FP32），共用模型並為每個目標快取模板；NVIDIA 使用 DeepStream NvDCF 在 GPU 上追蹤多個物件。Intel 的 `nanotrack_score_threshold` 預設 0.5，低於門檻不更新位置。追蹤失敗立即隱藏框，`tracker_max_missed_seconds` 保留 metadata 與公開 ID 至寬限結束。失追會提前要求 SAM3；仍有隱藏物件時，重試間隔為 `min(grounding_detection_interval, tracker_max_missed_seconds / 3)`，且只在新影格及背景空閒時提交。
 
-候選 tracker 在 SAM3 原圖初始化，再補追最新影格，與現有軌跡在共同影格幾何配對。配對者交由新 context 接手；SAM3 漏偵測但追蹤仍有效者保留。分類依 seed ownership 延後回填，不回退目前框。沒有長期 ReID 保證。
+候選 tracker 在 SAM3 原圖初始化，再補追最新影格，與現有軌跡在共同影格幾何配對。NVIDIA 每次交接只顯示本輪候選框。未配對的舊框立即隱藏，寬限內可由 SAM3 重新配對 ID。Intel 保留仍有效的 NanoTrack 追蹤。分類依 seed ownership 延後回填，不回退目前框。沒有長期 ReID 保證。
 
-`grounding_schedule` 提供 `candidate_create_ms`、`candidate_seed_ms`、`candidate_catchup_ms`、`geometry_ready_ms` 及 `job_ms`。DINO 失敗保留框，錯誤見 `recognition_error`。Intel 模型與參數見 [平台架構](../../../../../docs/platform-architecture.md)；NVIDIA 參數見 [KCF 說明](../../../../../docs/kcf-tracking.md)。
+`grounding_schedule` 提供 `candidate_create_ms`、`candidate_seed_ms`、`candidate_catchup_ms`、`geometry_ready_ms` 及 `job_ms`。DINO 失敗保留框，錯誤見 `recognition_error`。Intel 模型與參數見 [平台架構](../../../../../docs/platform-architecture.md)；NVIDIA 參數見 [NvDCF 說明](../../../../../docs/nvdcf-tracking.md)。

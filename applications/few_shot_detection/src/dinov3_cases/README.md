@@ -8,7 +8,7 @@
 
 1. `ros/node.py` 依 `platform_config` 選定平台，宣告該平台的追蹤參數，再呼叫 `run_live()`。單張辨識透過 `configure()` 與 `infer()` 執行。
 2. `ros/live_inference.py` 排程偵測與辨識。NVIDIA 使用 SAM3 子程序和 Cat2Real，Intel 在同一程序中執行 EfficientSAM3 與 DINOv3。
-3. `tracking/async_tracker.py` 依 `grounding_detection_interval` 控制背景偵測。設為 0 時，每當背景空閒且有新影格就能啟動。前景持續追蹤，NVIDIA 使用 KCF，Intel 使用 NanoTrack。背景在偵測原圖初始化追蹤器，補追到共同影格後先交接框，DINO 稍後更新仍屬於該次偵測的物件標籤。
+3. `tracking/async_tracker.py` 依 `grounding_detection_interval` 控制背景偵測。設為 0 時，每當背景空閒且有新影格就能啟動。前景持續追蹤，NVIDIA 使用 NvDCF，Intel 使用 NanoTrack。背景在偵測原圖初始化追蹤器，補追到共同影格後先交接框，DINO 稍後更新仍屬於該次偵測的物件標籤。
 4. `tracking/identities.py` 平滑候選框並在共同影格關聯公開身分。追蹤器內部的 `tracker_id` 用來綁定分類，公開的 `track_id` 則延續跨偵測回合的幾何關聯。
 5. `recognition/gallery_matching.py` 使用平台提供的特徵運算建立圖庫，先以 `recognition_threshold` 篩選 DINO cosine 分數，再選取 Lab 相似度最高的合格參考圖。沒有合格參考圖時標記為 `unknown`。
 6. `geometry/async_bbox3d.py` 獨立排程背景深度工作，透過 `geometry/depth_bbox.py` 計算中心、尺寸與旋轉；每張新處理的 RGB 影格都提交背景量測，忙碌時只保留一份最新待算輸入；同一影格重跑不重複提交。ROS 發布和疊圖各用獨立 worker，待處理輸出只保留最新一份；共享影格池滿時，先釋放尚未開始的舊疊圖工作，讓新推論繼續。
@@ -39,7 +39,7 @@ SAM3 bbox 必須完整位於區域內才交給後續辨識；追蹤框移出區�
 | 分類分數、unknown 規則、單次辨識 | `recognition/gallery_matching.py` |
 | 平台模型、追蹤器選擇與參數 | `platforms/intel/pipeline.py`、`platforms/nvidia/pipeline.py` |
 | 偵測間隔、背景補追與交接 | `tracking/async_tracker.py` |
-| 逐物件追蹤 | `tracking/kcf.py`、`platforms/intel/nanotrack.py` |
+| 平台追蹤實作 | `platforms/nvidia/nvdcf.py`、`platforms/intel/nanotrack.py` |
 | 背景 3D 框間隔、快取、深度與旋轉 | `geometry/async_bbox3d.py`、`geometry/depth_bbox.py` |
 | 圖庫路徑驗證、支援格式、檔案列舉、讀圖 | `recognition/gallery_files.py` |
 | HTTP 狀態與辨識操作 | `api/routes.py` |

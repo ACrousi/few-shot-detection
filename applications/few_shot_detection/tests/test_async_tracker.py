@@ -7,7 +7,7 @@ import pytest
 from dinov3_cases.tracking.async_tracker import AsyncProposals
 
 
-class FakeKCF:
+class FakeNvDCF:
     def __init__(self):
         self.proposals = []
         self.metadata = {}
@@ -40,17 +40,17 @@ def detect(_):
 def test_live_timing_ignores_seed_and_duplicate_rgb(pixels):
     from dinov3_cases.timing import ModelTimings
 
-    timings = ModelTimings(tracker='kcf')
-    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF, model_timings=timings)
+    timings = ModelTimings(tracker='nvdcf')
+    scheduler = AsyncProposals(backend='nvdcf', factory=FakeNvDCF, model_timings=timings)
     try:
         scheduler.update(pixels, (0, 1), 'camera', 100, detect, wait_for_initial_result=True)
-        assert not timings.snapshot()['kcf']['valid']
+        assert not timings.snapshot()['nvdcf']['valid']
         scheduler.update(pixels, (0, 2), 'camera', 100, detect)
-        sample = timings.snapshot()['kcf']
+        sample = timings.snapshot()['nvdcf']
         assert sample['valid'] and sample['source_frame_id'] == 2
         scheduler.update(pixels, (0, 2), 'camera', 100, detect)
-        assert timings.snapshot()['kcf']['last_ms'] == sample['last_ms']
-        assert not timings.snapshot()['kcf']['busy']
+        assert timings.snapshot()['nvdcf']['last_ms'] == sample['last_ms']
+        assert not timings.snapshot()['nvdcf']['busy']
     finally:
         scheduler.close()
 
@@ -60,7 +60,7 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
     trackers = []
 
     def factory():
-        tracker = FakeKCF()
+        tracker = FakeNvDCF()
         trackers.append(tracker)
         return tracker
 
@@ -73,7 +73,7 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
         assert key == (1, 1)
         return [dict(p, label='classified') for p in boxes], {'frame_id': 1}
 
-    scheduler = AsyncProposals(backend='kcf', factory=factory)
+    scheduler = AsyncProposals(backend='nvdcf', factory=factory)
     try:
         assert scheduler.update(pixels, (1, 1), 'camera', 30, delayed, recognize=recognize) is None
         assert started.wait(3)
@@ -87,7 +87,7 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
         assert [key for key, _ in trackers[0].calls] == [1, 2, 3]
         public_id = result[0]['track_id']
         result, source = scheduler.update(pixels, (1, 4), 'camera', 30, detect)
-        assert source == 'kcf' and result[0]['track_id'] == public_id
+        assert source == 'nvdcf' and result[0]['track_id'] == public_id
         assert result[0]['bbox'] == [4, 0, 14, 10]
     finally:
         release.set()
@@ -96,8 +96,8 @@ def test_seed_recognition_and_catchup_handoff_use_current_frame(pixels):
     assert all(t.closed for t in trackers)
 
 
-def test_refresh_and_repeated_empty_detections_preserve_native_track(pixels):
-    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
+def test_nanotrack_refresh_and_repeated_empty_detections_preserve_native_track(pixels):
+    scheduler = AsyncProposals(backend='nanotrack', factory=FakeNvDCF)
     try:
         first, _ = scheduler.update(pixels, 1, 'camera', 100, detect, wait_for_initial_result=True)
         identity = first[0]['track_id']
@@ -124,7 +124,7 @@ def test_context_reset_discards_inflight_detector_result(pixels):
         started.set()
         assert release.wait(3)
         return detect(image)
-    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
+    scheduler = AsyncProposals(backend='nvdcf', factory=FakeNvDCF)
     try:
         scheduler.update(pixels, (1, 1), 'old', 30, delayed)
         assert started.wait(3)
@@ -142,7 +142,7 @@ def test_context_reset_discards_inflight_detector_result(pixels):
 
 @pytest.mark.parametrize('interval', [0.0, .1, 1.0])
 def test_every_interval_keeps_native_tracking_enabled(pixels, interval):
-    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
+    scheduler = AsyncProposals(backend='nvdcf', factory=FakeNvDCF)
     try:
         result, source = scheduler.update(pixels, 1, 'camera', interval, detect,
                                           wait_for_initial_result=True)
@@ -150,12 +150,12 @@ def test_every_interval_keeps_native_tracking_enabled(pixels, interval):
         identity = result[0]['track_id']
         assert scheduler.active.contexts
         result, source = scheduler.update(pixels, 2, 'camera', interval, detect)
-        assert source == 'kcf' and result[0]['track_id'] == identity
+        assert source == 'nvdcf' and result[0]['track_id'] == identity
     finally:
         scheduler.close()
 
 
-class SpatialKCF(FakeKCF):
+class SpatialNvDCF(FakeNvDCF):
     """Move each seed independently; native IDs restart at zero per context."""
     def update(self, pixels, key, detections=None):
         assert not self.closed
@@ -186,13 +186,13 @@ def refresh(scheduler, pixels, frame, boxes):
     return scheduler.update(pixels, frame, 'camera', 100, detector)
 
 
-def seed_spatial(pixels, tracker_class=SpatialKCF, **kwargs):
+def seed_spatial(pixels, tracker_class=SpatialNvDCF, **kwargs):
     trackers = []
     def factory():
         tracker = tracker_class()
         trackers.append(tracker)
         return tracker
-    scheduler = AsyncProposals(backend='kcf', factory=factory, **kwargs)
+    scheduler = AsyncProposals(backend='nvdcf', factory=factory, **kwargs)
     result, _ = scheduler.update(pixels, 1, 'camera', 100,
                                 lambda _: ([box(0, 'A'), box(100, 'B')], {}),
                                 wait_for_initial_result=True)
@@ -231,7 +231,7 @@ def test_partial_handoff_retains_native_state_and_independent_ids(pixels):
     assert all(t.closed for t in trackers)
 
 
-def test_empty_results_never_retire_healthy_native_tracks(pixels):
+def test_optional_match_policy_keeps_healthy_native_tracks_across_empty_results(pixels):
     scheduler, trackers, first = seed_spatial(pixels)
     try:
         identities = [p['track_id'] for p in first]
@@ -336,8 +336,8 @@ def test_reset_closes_all_retained_contexts(pixels):
         scheduler.close()
 
 
-def test_stalled_detection_retains_native_tracks(pixels):
-    scheduler, trackers, first = seed_spatial(pixels)
+def test_stalled_detection_keeps_tracking_until_miss_is_confirmed(pixels):
+    scheduler, trackers, first = seed_spatial(pixels, require_detection_match=True)
     started, release = threading.Event(), threading.Event()
     def stalled(_):
         started.set()
@@ -352,14 +352,15 @@ def test_stalled_detection_retains_native_tracks(pixels):
             assert [p['track_id'] for p in result] == [p['track_id'] for p in first]
         release.set()
         scheduler.thread.join(3)
-        result, _ = scheduler.update(pixels, 8, 'camera', 100, detect)
-        assert [p['track_id'] for p in result] == [p['track_id'] for p in first]
+        result, source = scheduler.update(pixels, 8, 'camera', 100, detect)
+        assert source == 'sam3' and result == []
+        assert [p['track_id'] for p in scheduler.active.hidden] == [p['track_id'] for p in first]
     finally:
         release.set()
         scheduler.close()
 
 
-class OccludedKCF(SpatialKCF):
+class OccludedNvDCF(SpatialNvDCF):
     """Model native shadow output: metadata survives an absent output record."""
     def __init__(self):
         super().__init__()
@@ -375,7 +376,7 @@ class OccludedKCF(SpatialKCF):
 def test_native_shadow_recovers_same_id_label(pixels, monkeypatch):
     clock = [1.]
     monkeypatch.setattr("dinov3_cases.tracking.async_tracker.time.monotonic", lambda: clock[0])
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF,
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF,
                                              max_missed_seconds=2)
     try:
         trackers[0].missing = {2: {0}, 3: {0}}
@@ -401,7 +402,7 @@ def test_native_shadow_recovers_same_id_label(pixels, monkeypatch):
 def test_shadow_expires_after_grace_seconds_and_cannot_revive(pixels, grace, monkeypatch):
     clock = [1.]
     monkeypatch.setattr("dinov3_cases.tracking.async_tracker.time.monotonic", lambda: clock[0])
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF,
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF,
                                              max_missed_seconds=grace)
     try:
         trackers[0].missing = {frame: {0, 1} for frame in range(2, grace+3)}
@@ -429,7 +430,7 @@ def test_shadow_expires_after_grace_seconds_and_cannot_revive(pixels, grace, mon
 def test_hidden_owner_survives_empty_handoffs_without_resetting_time_age(pixels, monkeypatch):
     clock = [1.]
     monkeypatch.setattr("dinov3_cases.tracking.async_tracker.time.monotonic", lambda: clock[0])
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF,
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF,
                                              max_missed_seconds=3)
     try:
         trackers[0].missing = {frame: {0} for frame in range(2, 6)}
@@ -453,7 +454,7 @@ def test_hidden_owner_survives_empty_handoffs_without_resetting_time_age(pixels,
 
 
 def test_sam3_reacquires_hidden_owner_once_and_retires_old_native_handle(pixels):
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF)
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF)
     try:
         trackers[0].missing = {2: {0}, 3: {0}}
         result, _ = refresh(scheduler, pixels, 2, [box(1, 'A-new')])
@@ -469,7 +470,7 @@ def test_sam3_reacquires_hidden_owner_once_and_retires_old_native_handle(pixels)
 
 
 def test_partial_loss_requests_detection_before_normal_interval(pixels):
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF)
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF)
     entered, release = threading.Event(), threading.Event()
     def stalled(_):
         entered.set()
@@ -487,7 +488,7 @@ def test_partial_loss_requests_detection_before_normal_interval(pixels):
 
 
 def test_context_reset_and_close_release_hidden_contexts(pixels):
-    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedKCF)
+    scheduler, trackers, first = seed_spatial(pixels, tracker_class=OccludedNvDCF)
     try:
         trackers[0].missing = {2: {0, 1}}
         scheduler.busy = True
@@ -508,25 +509,25 @@ def test_context_reset_and_close_release_hidden_contexts(pixels):
 @pytest.mark.parametrize('value', [-1, True, float('nan'), float('inf')])
 def test_invalid_shadow_grace_is_rejected(value):
     with pytest.raises(ValueError, match='tracker_max_missed_seconds'):
-        AsyncProposals(backend='kcf', factory=FakeKCF, max_missed_seconds=value)
+        AsyncProposals(backend='nvdcf', factory=FakeNvDCF, max_missed_seconds=value)
 
 
 def test_blocked_cleanup_does_not_stall_handoff_or_live_tracking(pixels):
     entered, release, committed = threading.Event(), threading.Event(), threading.Event()
     trackers = []
 
-    class SlowClose(SpatialKCF):
+    class SlowClose(SpatialNvDCF):
         def close(self):
             entered.set()
             assert release.wait(5)
             super().close()
 
     def factory():
-        tracker = SlowClose() if not trackers else SpatialKCF()
+        tracker = SlowClose() if not trackers else SpatialNvDCF()
         trackers.append(tracker)
         return tracker
 
-    scheduler = AsyncProposals(backend='kcf', factory=factory)
+    scheduler = AsyncProposals(backend='nvdcf', factory=factory)
     commit = None
     try:
         first, _ = scheduler.update(pixels, 1, 'camera', 100,
@@ -552,7 +553,7 @@ def test_blocked_cleanup_does_not_stall_handoff_or_live_tracking(pixels):
             (identity, 'new', [2, 0, 12, 10])]
         assert not trackers[0].closed
         result, source = scheduler.update(pixels, 4, 'camera', 100, detect)
-        assert source == 'kcf'
+        assert source == 'nvdcf'
         assert (result[0]['track_id'], result[0]['label'], result[0]['bbox']) == (
             identity, 'new', [3, 0, 13, 10])
     finally:
@@ -573,7 +574,7 @@ def test_shutdown_drains_cleanup_even_when_a_retired_close_fails(pixels, caplog)
         def close(self):
             raise RuntimeError('cleanup failure')
 
-    class Blocking(FakeKCF):
+    class Blocking(FakeNvDCF):
         def close(self):
             entered.set()
             assert release.wait(5)
@@ -600,7 +601,7 @@ def test_shutdown_drains_cleanup_even_when_a_retired_close_fails(pixels, caplog)
 
 def test_deferred_geometry_tracks_before_dino_and_labels_never_rewind_boxes(pixels):
     entered, release = threading.Event(), threading.Event()
-    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, defer_recognition=True)
 
     def recognize(image, proposals, key):
         entered.set()
@@ -615,7 +616,7 @@ def test_deferred_geometry_tracks_before_dino_and_labels_never_rewind_boxes(pixe
         assert source == 'sam3' and first[0]['recognition_pending']
         identity = first[0]['track_id']
         tracked, source = scheduler.update(pixels, 2, 'camera', 100, detect)
-        assert source == 'kcf' and tracked[0]['bbox'] == [1, 0, 11, 10]
+        assert source == 'nvdcf' and tracked[0]['bbox'] == [1, 0, 11, 10]
         release.set()
         scheduler.thread.join(3)
         assert scheduler.has_result()
@@ -631,7 +632,7 @@ def test_deferred_geometry_tracks_before_dino_and_labels_never_rewind_boxes(pixe
 
 
 def test_deferred_refresh_keeps_old_label_then_updates_same_identity(pixels):
-    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         scheduler.update(pixels, 1, 'camera', 100, lambda _: ([box(0)], {}),
@@ -662,7 +663,7 @@ def test_deferred_refresh_keeps_old_label_then_updates_same_identity(pixels):
 
 
 def test_deferred_labels_ignore_removed_objects_and_survivor_list_positions(pixels):
-    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         def recognize(image, p, key):
@@ -686,7 +687,7 @@ def test_deferred_labels_ignore_removed_objects_and_survivor_list_positions(pixe
 
 
 def test_deferred_context_reset_discards_stale_classification(pixels):
-    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, defer_recognition=True)
     entered, release = threading.Event(), threading.Event()
     try:
         def recognize(image, p, key):
@@ -710,7 +711,7 @@ def test_deferred_context_reset_discards_stale_classification(pixels):
 
 
 def test_deferred_dino_error_keeps_geometry_and_allows_retry(pixels):
-    scheduler = AsyncProposals(backend='kcf', factory=SpatialKCF, defer_recognition=True)
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, defer_recognition=True)
     try:
         def broken(*args):
             raise RuntimeError('classification failed')
@@ -718,7 +719,7 @@ def test_deferred_dino_error_keeps_geometry_and_allows_retry(pixels):
                          recognize=broken, wait_for_initial_result=True)
         scheduler.thread.join(3)
         result, source = scheduler.update(pixels, 2, 'camera', 100, detect)
-        assert result and source == 'kcf'
+        assert result and source == 'nvdcf'
         assert scheduler.scheduler_metrics()['recognition_error'] == 'classification failed'
         assert scheduler.error is None
     finally:
@@ -733,7 +734,7 @@ def test_detection_cadence_uses_seconds_not_frame_count(pixels, monkeypatch, fra
     def detector(image):
         calls.append(clock[0])
         return detect(image)
-    scheduler = AsyncProposals(backend='kcf', factory=FakeKCF)
+    scheduler = AsyncProposals(backend='nvdcf', factory=FakeNvDCF)
     try:
         scheduler.update(pixels, 1, 'camera', 1., detector, wait_for_initial_result=True)
         clock[0] = 10.25
@@ -745,5 +746,84 @@ def test_detection_cadence_uses_seconds_not_frame_count(pixels, monkeypatch, fra
         scheduler.update(pixels, frame_keys[2], 'camera', 1., detector)
         scheduler.thread.join(3)
         assert calls == [10., 11.]
+    finally:
+        scheduler.close()
+
+
+def test_failed_live_bridge_releases_pending_handoff_and_restarts(pixels):
+    trackers = []
+
+    def factory():
+        trackers.append(SpatialNvDCF())
+        return trackers[-1]
+
+    scheduler = AsyncProposals(backend='nvdcf', factory=factory)
+    try:
+        scheduler.update(pixels, 1, 'camera', 100, detect, wait_for_initial_result=True)
+        scheduler.force_detection = True
+        scheduler.update(pixels, 2, 'camera', 100, detect)
+        scheduler.thread.join(3)
+        assert scheduler.ready is not None
+
+        def failed(*args):
+            raise RuntimeError('bridge exited')
+
+        trackers[0].update = failed
+        with pytest.raises(RuntimeError, match='bridge exited'):
+            scheduler.update(pixels, 3, 'camera', 100, detect)
+        scheduler._reaper.drain()
+        assert len(trackers) == 2 and all(tracker.closed for tracker in trackers)
+        result, source = scheduler.update(pixels, 4, 'camera', 100, detect, wait_for_initial_result=True)
+        assert result and source == 'sam3' and len(trackers) == 3
+    finally:
+        scheduler.close()
+
+
+def test_detector_miss_clears_drifting_boxes_without_starting_empty_tracker(pixels, monkeypatch):
+    now = [1.]
+    monkeypatch.setattr('dinov3_cases.tracking.async_tracker.time.monotonic', lambda: now[0])
+    scheduler, trackers, first = seed_spatial(pixels, require_detection_match=True, max_missed_seconds=.5)
+    try:
+        rows, source = refresh(scheduler, pixels, 2, [])
+        assert source == 'sam3' and rows == []
+        scheduler._reaper.drain()
+        assert len(trackers) == 1 and trackers[0].closed
+        assert not scheduler.active.contexts
+        assert scheduler.scheduler_metrics()['shadow_tracks'] == 2
+        assert scheduler.update(pixels, 3, 'camera', 100, detect)[0] == []
+        now[0] += .3
+        assert refresh(scheduler, pixels, 4, [])[0] == []
+        now[0] += .3
+        assert refresh(scheduler, pixels, 5, [])[0] == []
+        assert not scheduler.active.hidden and not scheduler.identities.recent
+        rows, _ = refresh(scheduler, pixels, 6, [box(1)])
+        assert rows[0]['track_id'] != first[0]['track_id']
+    finally:
+        scheduler.close()
+
+
+def test_detector_partial_miss_keeps_other_box_and_recovers_id(pixels):
+    scheduler, trackers, first = seed_spatial(pixels, require_detection_match=True)
+    try:
+        rows, _ = refresh(scheduler, pixels, 2, [box(101, 'B')])
+        assert [r['track_id'] for r in rows] == [first[1]['track_id']]
+        assert scheduler.active.hidden[0]['track_id'] == first[0]['track_id']
+        rows, _ = scheduler.update(pixels, 3, 'camera', 100, detect)
+        assert [r['label'] for r in rows] == ['B']
+        rows, _ = refresh(scheduler, pixels, 4, [box(3, 'A'), box(103, 'B')])
+        assert [r['track_id'] for r in rows] == [r['track_id'] for r in first]
+        assert not scheduler.active.hidden
+    finally:
+        scheduler.close()
+
+
+def test_stale_large_box_cannot_suppress_fresh_smaller_box(pixels):
+    scheduler = AsyncProposals(backend='nvdcf', factory=SpatialNvDCF, require_detection_match=True,
+                               containment_threshold=.8)
+    try:
+        scheduler.update(pixels, 1, 'camera', 100, lambda _: ([box(0, 'large', size=30)], {}),
+                         wait_for_initial_result=True)
+        rows, _ = refresh(scheduler, pixels, 2, [box(2, 'small')])
+        assert [p['label'] for p in rows] == ['small']
     finally:
         scheduler.close()

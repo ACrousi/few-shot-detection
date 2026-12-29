@@ -39,7 +39,7 @@ EfficientSAM3 使用 `efficientvit_b1/openvino-int8_ptq_gpu`，只保留產生�
 
 即時追蹤共用已編譯的 NanoTrack 模型，每個物件保留自己的模板。
 分數低於 `nanotrack_score_threshold`（預設 0.5）時隱藏框，沿用 `tracker_max_missed_seconds` 和背景重偵測。
-ROS/Web 透過 `nanotrack_ms` 顯示追蹤時間。NVIDIA 維持 `kcf_ms`。
+ROS/Web 透過 `nanotrack_ms` 顯示追蹤時間。NVIDIA 使用 `nvdcf_ms`。
 
 [部署步驟](../README.md#intel-linux-部署)使用固定版本的權重。啟動時驗證 IR 與 manifest 中的 SHA256。
 Torch 用於 DINOv3 匯出和測試，Intel 推論不載入 Torch 或 NVIDIA 模組。
@@ -50,7 +50,8 @@ Torch 用於 DINOv3 匯出和測試，Intel 推論不載入 Torch 或 NVIDIA 模
 |---|---|
 | `platforms/__init__.py` | 簡單選擇已實作平台；不建立 stage 或註冊 backend |
 | `platforms/nvidia/pipeline.py` | 平台設定、模型載入、單張辨識、資源生命週期 |
-| `ros/live_inference.py` | 完整即時排程、SAM3/KCF 交接、DINO 分類與結果整合 |
+| `platforms/nvidia/nvdcf.py`、`native/` | DeepStream NvDCF 子程序、多物件追蹤與原圖座標轉換 |
+| `ros/live_inference.py` | 完整即時排程、SAM3/NvDCF 交接、DINO 分類與結果整合 |
 | `recognition/gallery_matching.py` | 共用圖庫、DINO／Lab 比對與結果組裝 |
 | `ros/depth.py` | 深度轉換、幾何資料路徑與 3D 結果 |
 | `platforms/nvidia/sam3_worker.py` | 平台自選的 SAM3 子程序／共享記憶體 |
@@ -61,7 +62,7 @@ Torch 用於 DINOv3 匯出和測試，Intel 推論不載入 Torch 或 NVIDIA 模
 
 舊 `inference/encoder.py`、`sam3_trt.py`、`trt_backend.py`、`grounding_ipc.py`、
 `gpu_geometry.py`、`platforms/factory.py`、`contracts.py` 已移除；直接 import 真正的實作。
-圖庫檔案管理、輸入參數驗證、KCF 與通用幾何演算法仍可作為工具重用。
+圖庫檔案管理、輸入參數驗證與通用幾何演算法仍可作為工具重用。
 
 ## NVIDIA 設定
 
@@ -71,7 +72,7 @@ ROS 的 `platform_config` 預設為 `config/platforms/nvidia.yaml`，相對於
 
 建置、ROS 與單張推論可用 `--profile efficient` 選擇 [nvidia-efficient.yaml](../applications/few_shot_detection/config/platforms/nvidia-efficient.yaml)。
 兩組 NVIDIA 設定共用 SAM3 子程序，使用 Torch-TensorRT FP16 視覺引擎與 PyTorch 文字及偵測頭。
-Meta ViT-S/16 使用獨立的 512×512 TensorRT FP32 引擎，沿用 NVIDIA 的補白、CUDA ROI、圖庫比對與 KCF。
+Meta ViT-S/16 使用獨立的 512×512 TensorRT FP32 引擎，沿用 NVIDIA 的補白、CUDA ROI、圖庫比對與 NvDCF。
 未指定組合時使用以下標準配置。
 
 ```yaml
@@ -114,14 +115,14 @@ library 環境。完整回歸用 `./verify.sh`；實機模型與非同步整合�
 
 ## 資料搬運
 
-suite 不傳遞任何中間 tensor。NVIDIA 內部保留既有的 CPU RGB、KCF、SAM3 共享記憶體
+suite 不傳遞任何中間 tensor。NVIDIA 內部保留既有的 CPU RGB、NvDCF、SAM3 共享記憶體
 子程序與 DINO GPU 路徑。此次調整使平台可自由改進這些步驟，並未宣稱已消除 SAM3／DINO
 之間重複上傳或完成 GPU zero-copy。共用 HTTP／ROS 接收最終結果與診斷物件。
 
 ## 2026-11-17 驗證
 
 Suite 31 項、應用 564 項回歸通過；最後參考圖路徑調整另有 26 項針對性測試通過。
-實機 SAM3、DINO ROI 比對、CUDA 平面擬合、KCF 非同步、ROS/HTTP 與單張 CLI 均通過。
+實機 SAM3、DINO ROI 比對、CUDA 平面擬合、非同步追蹤、ROS/HTTP 與單張 CLI 均通過。
 CPU/CUDA ROI 單樣本最大像素差 1，DINO cosine 0.9999284。
 SDK、CLI 與應用 wheel 可離線建置，封裝未含已刪除的 backend／轉接模組。
 證據在 `validation/platform-owned-pipeline/`；這不是 Intel／Qualcomm 或 zero-copy 驗證。
