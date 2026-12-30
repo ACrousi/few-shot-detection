@@ -1,10 +1,10 @@
 # 維護狀態與介面邊界
 
-[回程式導覽](../README.md) · [目前功能地圖](../../../../docs/CURRENT_FUNCTIONALITY.md) · [本輪清理與驗證](../../../../docs/CLEANUP_REPORT.md)
+[回程式導覽](../README.md) · [平台架構](../../../../../docs/platform-architecture.md) · [測試與診斷](../../../tests/README.md)
 
 ## 現用流程
 
-部署入口為 `ros/node.py:main`；SAM3、NvDCF、Cat2Real、深度量測與 HTTP
+即時辨識入口為 `ros/node.py:main`。偵測、追蹤、分類、深度量測與 HTTP
 共用節點狀態。`config.py` 定義程式預設值與啟動驗證，部署覆寫在
 [config/dinov3_cases.yaml](../../../config/dinov3_cases.yaml)。網頁設定不寫回 YAML。
 
@@ -15,9 +15,8 @@
 `recognition_margin`／HTTP `margin` 仍是目前 UI／API 的設定契約，會接受與驗證，
 但不傳入分類函式。分類先依 DINO threshold 選候選，再選 Lab 分數最高的參考圖。
 辨識輸出的 `margin` 是不同候選分類的 Lab gap，僅供診斷，與設定值不同。
-本輪保留這些對外欄位與 root host wrapper，外部使用情況未確認。
 
-## 模型編碼介面
+## NVIDIA Cat2Real 編碼介面
 
 - 正式介面為 `prepare_image()`、`encode_with_descriptor()` 與 `encode_regions()`。
 - `encode_object()` 用於圖庫與 `profile_gpu_pipeline.py` 的單張對照；
@@ -36,22 +35,8 @@
 影像輸出只有 ROS Image／MJPEG；結構化 ROS 發布、疊圖、Image 發布與 JPEG
 轉換在背景執行。詳細生命週期見 [runtime.md](runtime.md)。
 
-## 已淘汰流程與開發入口
+## 維護舊版程式
 
-資源監控、多平面姿態輔助模組、H.264／WebRTC 舊傳輸、`TrackedObjectRecognizer`、
-`prepare_object()`、`Encoder.encode()` 與 `run_dino_image()` 均已在本輪開始前移除，
-不再屬於保留需求。原有深度／追蹤／分類／診斷測試仍保留。
-
-GPU ROI 使用 PyTorch CUDA 算子；舊 CUDA RANSAC、ctypes 包裝及 native 建置入口已移除。
-完整準備使用 工作區根目錄的 `./setup.sh nvidia`，追蹤依賴由 Python 環境提供。
-Python 安裝直接使用 `requirements.txt`，
-開發測試額外使用 `requirements-dev.txt`，不再經過空的 build requirements 包裝。
-
-## 驗證邊界
-
-本輪開始時完整 pytest：470 passed，無失敗／skip／xfail。
-本輪完整 pytest 為 472 passed；另行執行的非同步完整模型 smoke 在清理前後均未通過，
-兩次失敗位於再次交接的不同 pending 斷言，仍保留原檢查並記錄為待釐清。
-詳細結果與未驗證項目集中於 [清理報告](../../../../docs/CLEANUP_REPORT.md)，
-執行方式見 [測試說明](../../../tests/README.md)。根 REPOSITORY_AUDIT 保留較早工作的
-歷史證據，其舊 API、測試數字與影片架構不能作目前功能依據。
+- 舊版的資源監控、多平面姿態輔助模組、H.264／WebRTC、`TrackedObjectRecognizer`、`prepare_object()`、`Encoder.encode()` 與 `run_dino_image()` 已移除。
+- GPU ROI 使用 PyTorch CUDA 算子，平面擬合已移除舊 CUDA RANSAC 與 ctypes 包裝。NvDCF 仍須編譯原生橋接程式，詳見 [NvDCF 安裝](../../../../../docs/nvdcf-tracking.md#安裝與更新)。
+- 歷史測試數據見[移入與驗證紀錄](../../../../../docs/few-shot-validation.md)。目前的指令與實機前提見[測試說明](../../../tests/README.md)。

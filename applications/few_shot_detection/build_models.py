@@ -16,6 +16,24 @@ from dinov3_cases.platforms.dinov3 import CAT_ID, settings, digest
 from dinov3_cases.platforms.dino_build import describe, download, resolve_source, reusable
 
 
+def sam3_details(source, backend):
+    return dict(model_id=GROUNDING_MODEL_ID, revision=SAM3_REVISION, dtype='fp16',
+                input_shape=[1, 3, 1008, 1008], require_full_compilation=True,
+                checkpoint_sha256=digest(source / 'model.safetensors'),
+                config_sha256=digest(source / 'config.json'),
+                conversion=dict(version=1, **backend))
+
+
+def reusable_sam3(path, expected):
+    try:
+        data = json.loads(path.with_suffix('.json').read_text())
+        return (data.get('validated') is True
+                and all(data.get(k) == v for k, v in expected.items())
+                and data['artifact_sha256'] == digest(path))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def metrics(reference, actual):
     import torch
     a,b=reference.float(),actual.float()
@@ -32,6 +50,7 @@ def build(target, args, staging):
     import torch
     import torch_tensorrt
     import tensorrt as trt
+    import transformers
     from transformers import AutoModel, Sam3Model
     from PIL import Image
     import numpy as np
@@ -40,6 +59,10 @@ def build(target, args, staging):
     from dinov3_cases.platforms.nvidia.sam3 import prepare_sam3_pixels
     from dinov3_cases.platforms.nvidia.patches import preprocess_image
     dino = target == 'dinov3'
+    backend = dict(torch_tensorrt=str(torch_tensorrt.__version__), tensorrt=str(trt.__version__),
+                   cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(),
+                   capability=list(torch.cuda.get_device_capability()),
+                   multi_processor_count=torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count)
     if dino:
         options = settings('nvidia', args.config, root=args.artifacts, batch=args.max_batch_size)
         if args.download:
@@ -47,10 +70,6 @@ def build(target, args, staging):
         source, revision = resolve_source(options, args.dinov3_source)
         max_batch = options.max_batch_size
         path = options.artifact
-        backend = dict(torch_tensorrt=str(torch_tensorrt.__version__), tensorrt=str(trt.__version__),
-                       cuda=torch.version.cuda, gpu=torch.cuda.get_device_name(),
-                       capability=list(torch.cuda.get_device_capability()),
-                       multi_processor_count=torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count)
         details = describe(options, source, revision, backend)
         spec = dict(size=details['input_size'], model_id=options.model_id, revision=revision, dtype=options.precision)
     else:
@@ -64,13 +83,17 @@ def build(target, args, staging):
                               allow_patterns=['*.json','*.safetensors','*.txt','*.model'])
         if not (source/'model.safetensors').is_file():
             raise FileNotFoundError(f'Missing {source}; use --download after HF access is configured.')
+        details = sam3_details(source, dict(backend, torch=str(torch.__version__),
+                                           transformers=transformers.__version__))
     if args.artifact_suffix and not path.stem.endswith('-' + args.artifact_suffix):
         path = path.with_stem(path.stem + '-' + args.artifact_suffix)
     out = path.parent
     out.mkdir(parents=True, exist_ok=True)
-    if dino and not args.force and not args.validate_only and reusable(path, details):
-        print(f'DINOv3 cache hit: {path}')
-        return
+    if not args.force and not args.validate_only:
+        if (reusable(path, details) if dino else args.reuse_sam3 and reusable_sam3(path, details)):
+            print(f'{target} 快取驗證通過，沿用 {path}', flush=True)
+            return
+        print(f'正在建置並驗證 {target}：{path}', flush=True)
     destination = path
     if not args.validate_only:
         path = Path(staging.enter_context(TemporaryDirectory(dir=out))) / destination.name
@@ -140,14 +163,15 @@ def build(target, args, staging):
             start,end=torch.cuda.Event(enable_timing=True),torch.cuda.Event(enable_timing=True)
             start.record();compiled(x.to(dtype));end.record();end.synchronize();times.append(start.elapsed_time(end))
     metadata=dict(model_id=spec['model_id'],revision=spec['revision'],dtype=spec['dtype'],
-        input_shape=[1,3,spec['size'],spec['size']],checkpoint_sha256=digest(source/'model.safetensors') if not dino else details['source_sha256'].get('model.safetensors'),
+        input_shape=[1,3,spec['size'],spec['size']],checkpoint_sha256=details['checkpoint_sha256'] if not dino else details['source_sha256'].get('model.safetensors'),
         artifact_sha256=digest(path),torch=torch.__version__,torch_tensorrt=torch_tensorrt.__version__,
         tensorrt=trt.__version__,gpu=torch.cuda.get_device_name(),
         multi_processor_count=torch.cuda.get_device_properties(0).multi_processor_count,
         require_full_compilation=True)
     if max_batch>1:metadata.update(min_shape=[1,3,spec['size'],spec['size']],max_shape=[max_batch,3,spec['size'],spec['size']])
+    metadata.update(details, validated=all(v['passed'] for v in checks))
     if dino:
-        metadata.update(**details, descriptor='normalized CLS', validated=all(v['passed'] for v in checks))
+        metadata['descriptor'] = 'normalized CLS'
     report=dict(passed=all(v['passed'] for v in checks),checks=checks,metadata=metadata,compile_seconds=compile_seconds,
         benchmark=dict(mean_ms=float(np.mean(times)),p50_ms=float(np.median(times)),p95_ms=float(np.percentile(times,95)),warmup=10,iterations=50),
         scope='Reloaded TRT vs fresh original FP32; model-only GPU timing; no AP claim')
@@ -172,7 +196,8 @@ def main():
                            help='standard: SAM3 + Cat2Real (default), efficient: SAM3 + Meta ViT-S/16')
     selection.add_argument('--config', type=Path, help='NVIDIA platform YAML')
     p.add_argument('--dinov3-source', type=Path, help='Local HF checkpoint directory')
-    p.add_argument('--force', action='store_true', help='Rebuild DINOv3 even on a cache hit')
+    p.add_argument('--reuse-sam3', action='store_true', help='沿用通過相容性與校驗檢查的 SAM3 引擎')
+    p.add_argument('--force', action='store_true', help='忽略現有模型快取')
     p.add_argument('--download',action='store_true',help='Download pinned official checkpoints/tokenizers')
     p.add_argument('--validate-only',action='store_true',help='Validate existing artifacts without recompiling')
     args=p.parse_args();args.artifacts=args.artifacts.resolve()

@@ -1,33 +1,22 @@
-# SAM3 + Cat2Real
+# Few-shot detection 應用程式
 
-以下為 NVIDIA 在應用目錄內的操作方式。Intel 與根目錄指令見 [專案說明](../../README.md)。
+[首次執行](../../README.md) · [日常操作](../../docs/getting_started.md) · [模型建置](BUILD_GUIDE.md) · [測試與診斷](tests/README.md)
 
-- SAM3：官方 Torch-TensorRT FP16 vision + 官方 Transformers PyTorch FP16 bbox head，支援 1–4 個文字類別。
-- 追蹤：DeepStream 9.1 NvDCF 在 GPU 追蹤多個物件，SAM3 定期更新。統一安裝：`bash scripts/setup.sh nvidia`。
-- Cat2Real：`zhanganyi88/Cat2Real-DINOv3-384`，官方 Torch-TensorRT FP32，384×384、1024 維 pooler 向量。
-- 圖庫：`data/gallery/`；模型：`artifacts/`；Python：`.venv/`。
-- 即時影像：共用 960×540 ROS Image `/medicine_recognition/image_annotated`；網頁訂閱相同 topic，透過 JPEG／MJPEG 顯示。詳見 [影像介面](src/dinov3_cases/docs/runtime.md#共用-ros-image-即時影像)。
+專案根目錄的指令會載入本應用的 [scripts](scripts/) 與平台環境。下表路徑相對於 `applications/few_shot_detection/`。
+
+| 修改目的 | 位置 |
+| --- | --- |
+| 單張推論與 JSON 輸出 | [src/few_shot_detection](src/few_shot_detection/) |
+| 單張推論的提示詞、門檻與圖庫 | [Intel](config/native-intel.yaml) · [NVIDIA](config/native.yaml) |
+| 變更模型、裝置與執行方式 | [config/platforms](config/platforms/) · [平台架構](../../docs/platform-architecture.md) |
+| 調整相機、ROS、偵測、追蹤與 3D 框 | [dinov3_cases.yaml](config/dinov3_cases.yaml) · [NvDCF](../../docs/nvdcf-tracking.md) |
+| 修改圖庫比對、排程、ROS 或 Web | [程式導覽](src/dinov3_cases/README.md) |
+| 下載與轉換模型 | [build_intel_models.py](build_intel_models.py) · [build_models.py](build_models.py) |
+
+模型放在 `artifacts/`，參考圖放在 `data/gallery/<類別>/`。兩者均不納入 Git。安裝後可用 `FEW_SHOT_HOME` 指定設定、模型和圖庫的根目錄，預設為本應用目錄。
+
+若要在已有相依套件的 Python 環境安裝原始碼，從專案根目錄執行以下指令。開發容器的 `./setup.sh` 已包含這一步。
 
 ```bash
-# 在本目錄執行；現有環境與模型已遷入
-bash scripts/run.sh
-
-# 新環境：在 Isaac ROS 容器內，以工作區使用者執行
-bash scripts/setup.sh nvidia
-
-# 下載並建置模型（SAM3 需先取得存取權並登入 Hugging Face）
-.venv/bin/python build_models.py --download
-
-# 只驗證既有模型
-.venv/bin/python build_models.py --validate-only
+python -m pip install -e packages/robotic_inference_sdk -e tools/rsctl -e applications/few_shot_detection
 ```
-
-開啟 <http://127.0.0.1:8090>。ROS Jazzy、CUDA driver、相機驅動與 ROS 訊息套件需由系統提供；模型建置與推論不依賴相鄰的模型專案。SAM3 首次下載需要 Hugging Face 官方存取權；已有本機模型可離線執行。
-
-`scripts/setup.sh nvidia` 安裝 Python 環境並編譯及檢查 NvDCF 橋接程式。GPU ROI 使用 PyTorch CUDA 算子，平面擬合使用 Open3D CPU。單獨更新 Python 環境可執行 `bash scripts/setup.sh --env-only nvidia`。
-
-套件清單：[requirements.txt](requirements.txt)、[Thor pins](constraints-thor.txt)。完整操作與排程說明見 [BUILD_GUIDE.md](BUILD_GUIDE.md)。
-
-程式責任與資料流程見 [程式導覽](src/dinov3_cases/README.md)，檢查指令見 [測試說明](tests/README.md)。模型建置統一使用 `build_models.py`。
-
-GPU ROI 的補白與縮放直接使用已安裝的 PyTorch；詳見 [GPU 前處理說明](BUILD_GUIDE.md#gpu-延遲優化)。

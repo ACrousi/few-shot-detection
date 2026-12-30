@@ -1,11 +1,15 @@
 # few-shot-detection 移入與驗證（2026-11-16）
 
-> 本文件保留移入當時的歷史驗證。目前建置及驗證見 [NvDCF 說明](nvdcf-tracking.md)。
+> 本文件保留移入當時的歷史驗證。目前操作請看[建置指南](../applications/few_shot_detection/BUILD_GUIDE.md)和[測試說明](../applications/few_shot_detection/tests/README.md)。
 
 在 NVIDIA Thor / ARM64 / ROS Jazzy 實機執行。來源為兩個工作目錄的當前內容，
 包含尚未提交的檔案；未修改來源專案，也未複製其 Git 歷史。
 Suite HEAD：`797094667a23b394578025231b90e300e67a5fab`；
 isaac_ros-dev HEAD：`6a900459b9a97b650aa8434b4a03166131a47097`。
+
+## 移入前的測試基準
+
+早期清理前有 470 項測試通過，清理後為 472 項，之後的套件重整亦通過 472 項。當時清理前後的完整模型非同步測試都在交接階段的 pending 斷言失敗。下列移入紀錄另列測試修正及實機結果。
 
 ## 移入內容
 
@@ -53,9 +57,17 @@ SAM3 / Cat2Real Torch-TensorRT、NvDCF、CUDA 3D geometry、gallery matching、H
 - 容器內沒有 Docker Compose plugin；Compose YAML 與 build paths 已靜態檢查，尚未在 host 執行新容器 build/up。當前容器內的完整流程已實跑。
 - SAM3 權重與原環境直接複製，未重新下載／重新編譯全部 TensorRT 模型。換 GPU／runtime 版本須使用 build_models.py 重建。
 
-## 重現
+## 當時的重現方式
 
 從 repository root 執行 `./verify.sh`；`./verify.sh --hardware` 追加真實模型、HTTP/ROS 與非同步壓力驗證。
 測試隔離 ROS domain 131；請避免另有應用使用該 domain。
 首次測試安裝 `applications/few_shot_detection/requirements-dev.txt` 及 SDK 的 `[test,ort]` extras。
 日常執行使用 `./run_camera.sh` 與 `./run.sh`，Web 位址 http://127.0.0.1:8090。
+
+## 2026-11-17 驗證
+
+Suite 31 項、應用 564 項回歸通過；最後參考圖路徑調整另有 26 項針對性測試通過。
+實機 SAM3、DINO ROI 比對、CUDA 平面擬合、非同步追蹤、ROS/HTTP 與單張 CLI 均通過。
+CPU/CUDA ROI 單樣本最大像素差 1，DINO cosine 0.9999284。
+SDK、CLI 與應用 wheel 可離線建置，封裝未含已刪除的 backend／轉接模組。
+證據在 `validation/platform-owned-pipeline/`；這不是 Intel／Qualcomm 或 zero-copy 驗證。

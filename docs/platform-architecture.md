@@ -2,7 +2,7 @@
 
 `dinov3_cases/platforms/__init__.py` 集中處理部署預設值與 YAML 平台選擇，只載入選定的平台。
 各平台在自己的 `pipeline.py` 驗證設定、建立模型、選擇裝置並釋放資源。
-SDK 與 rsctl 負責啟動 pipeline。
+單張 CLI 和 ROS 節點直接載入平台。也可以透過 [Robotic Suite](architecture.md) 啟動平台模組。
 
 ## 共用介面
 
@@ -41,7 +41,7 @@ EfficientSAM3 使用 `efficientvit_b1/openvino-int8_ptq_gpu`，只保留產生�
 分數低於 `nanotrack_score_threshold`（預設 0.5）時隱藏框，沿用 `tracker_max_missed_seconds` 和背景重偵測。
 ROS/Web 透過 `nanotrack_ms` 顯示追蹤時間。NVIDIA 使用 `nvdcf_ms`。
 
-[部署步驟](../README.md#intel-linux-部署)使用固定版本的權重。啟動時驗證 IR 與 manifest 中的 SHA256。
+[預設建置流程](../applications/few_shot_detection/BUILD_GUIDE.md#intelopenvino-環境與模型)使用固定版本的權重。啟動時驗證 IR 與 manifest 中的 SHA256。
 Torch 用於 DINOv3 匯出和測試，Intel 推論不載入 Torch 或 NVIDIA 模組。
 
 ## NVIDIA Torch-TensorRT
@@ -73,22 +73,8 @@ ROS 的 `platform_config` 預設為 `config/platforms/nvidia.yaml`，相對於
 建置、ROS 與單張推論可用 `--profile efficient` 選擇 [nvidia-efficient.yaml](../applications/few_shot_detection/config/platforms/nvidia-efficient.yaml)。
 兩組 NVIDIA 設定共用 SAM3 子程序，使用 Torch-TensorRT FP16 視覺引擎與 PyTorch 文字及偵測頭。
 Meta ViT-S/16 使用獨立的 512×512 TensorRT FP16 引擎，沿用 NVIDIA 的補白、CUDA ROI、圖庫比對與 NvDCF。
-未指定組合時使用以下標準配置。
 
-```yaml
-platform: nvidia
-pipeline: dinov3_cases.platforms.nvidia.pipeline
-models:
-  sam3:
-    artifact: ../../artifacts/sam3/vision-fp16-native.ts
-  cat2real:
-    artifact: ../../artifacts/cat2real-dinov3-384/cat2real-fp32-batch8-trt.ts
-operations:
-  roi: cuda
-execution:
-  sam3: subprocess
-  timeout: 60.0
-```
+預設的 [nvidia.yaml](../applications/few_shot_detection/config/platforms/nvidia.yaml) 使用 Cat2Real。兩組都以 `models.dinov3.model_id` 指定辨識模型，詳見[模型建置](../applications/few_shot_detection/BUILD_GUIDE.md#更換-dinov3-模型)。
 
 `models`、`operations` 與 `execution` 都是 NVIDIA pipeline 自己的設定，suite 不驗證
 這些欄位的統一 schema。Intel／Qualcomm 可以使用完全不同的欄位與內部實作。
@@ -100,32 +86,18 @@ CPU／CUDA ROI 選項不代表模型 CPU fallback。Qualcomm pipeline 尚未實�
 
 ## NVIDIA 啟動與驗證
 
-```bash
-# 一般 ROS 與單張 CLI 入口
-./run.sh
-./infer.sh --image applications/few_shot_detection/artifacts/validation/person.jpg --prompt person
+[開發容器操作](getting_started.md#nvidia-模型選擇)說明如何啟動 ROS 或單張推論。若要單獨檢查平台，從 NVIDIA 容器的專案根目錄執行。
 
-# 由 suite 直接委派平台程式檢查（使用應用 venv）
-applications/few_shot_detection/.venv/bin/python -m rsctl validate \
-  --config applications/few_shot_detection/config/platforms/nvidia.yaml
+```bash
+source applications/few_shot_detection/scripts/runtime_env.sh
+python -m rsctl validate --config applications/few_shot_detection/config/platforms/nvidia.yaml
 ```
 
-加 `--require-runtime` 可實際載入模型；執行時使用 `infer.sh` 相同的 TensorRT/CUDA
-library 環境。完整回歸用 `./verify.sh`；實機模型與非同步整合用 `./verify.sh --hardware`。
+加上 `--require-runtime` 會載入模型。其他檢查見[測試與診斷](../applications/few_shot_detection/tests/README.md)。較早的實機結果見[歷史紀錄](few-shot-validation.md#2026-11-17-驗證)。
 
 ## 資料搬運
 
-suite 不傳遞任何中間 tensor。NVIDIA 內部保留既有的 CPU RGB、NvDCF、SAM3 共享記憶體
-子程序與 DINO GPU 路徑。此次調整使平台可自由改進這些步驟，並未宣稱已消除 SAM3／DINO
-之間重複上傳或完成 GPU zero-copy。共用 HTTP／ROS 接收最終結果與診斷物件。
-
-## 2026-11-17 驗證
-
-Suite 31 項、應用 564 項回歸通過；最後參考圖路徑調整另有 26 項針對性測試通過。
-實機 SAM3、DINO ROI 比對、CUDA 平面擬合、非同步追蹤、ROS/HTTP 與單張 CLI 均通過。
-CPU/CUDA ROI 單樣本最大像素差 1，DINO cosine 0.9999284。
-SDK、CLI 與應用 wheel 可離線建置，封裝未含已刪除的 backend／轉接模組。
-證據在 `validation/platform-owned-pipeline/`；這不是 Intel／Qualcomm 或 zero-copy 驗證。
+NVIDIA 在 CPU 接收 RGB，透過共享記憶體把影格交給 SAM3 子程序，DINO 仍在 GPU 處理 ROI。這條路徑可能重複上傳資料。HTTP 與 ROS 共用最終結果和診斷物件。
 
 ## Python 套件根名遷移評估
 

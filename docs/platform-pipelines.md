@@ -1,55 +1,12 @@
-# Platform-owned pipelines
+# Robotic Suite 舊版 API 遷移
 
-Each platform implements and owns its complete pipeline: preprocessing, models,
-postprocessing, memory, streams, transport, scheduling and cleanup. Suite does not
-impose an InferenceBackend, ModelConfig, tensor schema, provider class or stage API.
+現行介面見[啟動流程與設定](architecture.md)。移植既有應用時，依序更新下列項目。
 
-```text
-rsctl / application entry
-          ↓ selects one executable module
-platforms/<platform>/pipeline.py
-          ↓ owns the complete computation
-input → preprocessing → models → postprocessing → application results
-```
+| 舊版用法 | 現行做法 |
+| --- | --- |
+| `InferenceBackend`、backend registry、ORT／OpenVINO／TensorRT／QNN／mock 封裝 | 在平台的 `pipeline.py` 載入並執行模型 |
+| `TensorSpec`、`ModelConfig`、`Capabilities` 與共用張量設定 | 由平台解析 YAML，驗證輸入、模型與裝置 |
+| `PlatformProfile`、`PlatformProvider` 與各階段工廠 | 以 `platform` 和 `pipeline` 選定完整的執行模組 |
+| `rsctl platform-check` | 改用 `rsctl validate --config platform.yaml`，載入實機模型時加上 `--require-runtime` |
 
-`robotic_inference` contains only YAML loading and process launch helpers. The launch
-configuration requires `platform` and `pipeline` (a trusted Python module name).
-Every remaining field is interpreted and validated by the selected platform.
-Relative artifact paths are resolved by that pipeline relative to its own config.
-No model tensors pass through Suite and no subprocess is created per model stage.
-Suite launches the platform executable once; that executable decides its own internals.
-
-```yaml
-platform: nvidia
-pipeline: my_app.platforms.nvidia.pipeline
-# Model artifacts, runtime settings and buffers below are platform-owned.
-```
-
-```bash
-rsctl validate --config platform.yaml
-rsctl validate --config platform.yaml --require-runtime
-rsctl pipeline-run --config platform.yaml -- --image sample.png
-```
-
-`validate` invokes the selected executable with `--check`; `--require-runtime` requests
-its actual model/runtime loading check. Checks and accuracy guarantees belong to that
-implementation. `pipeline-run` returns the executable's exit code without fallback.
-The platform program owns cleanup of its threads, subprocesses and devices.
-
-`rsctl env`, `install`, `run`, `doctor` and build planning remain deployment utilities.
-Environment checks report interpreter isolation, dependencies and architecture; they
-cannot certify model execution. Platform recipes are environment hints, not pipelines.
-
-The generated template contains a complete CPU mean-RGB **MOCK** example in
-`platforms/cpu/pipeline.py`, with its own optional ROS node. NVIDIA/Intel/Qualcomm
-entries are explicit scaffolds that fail until implemented; no fake successful inference.
-Applications may share useful algorithms, but are not required to subclass common
-interfaces or move device tensors through NumPy between stages.
-
-## Breaking migration
-
-Removed: InferenceBackend, TensorSpec, ModelConfig, Capabilities, backend registry,
-ORT/OpenVINO/TensorRT/QNN/mock backend wrappers, PlatformProfile, PlatformProvider,
-stage factories and tensor-schema overrides. Platform check now uses `rsctl validate`;
-`platform-check` is removed. Old clients must implement their runtime inside a platform
-pipeline and update imports/configuration. Existing validation reports are historical.
+更新 import、設定與[平台入口](application_development.md)後，請在目標機重新驗證。舊架構的[測試紀錄](validation.md)僅供追溯。

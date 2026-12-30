@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+FROM few-shot-detection:release-base
+USER root
+WORKDIR /opt/few-shot
+ENV APP_PLATFORM=nvidia DINOV3_VENV=/opt/few-shot-venv \
+    PYTHONUNBUFFERED=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+COPY LICENSE ./
+COPY --chmod=755 setup.sh run.sh infer.sh build_nvidia_models.sh ./
+COPY packages/robotic_inference_sdk/ packages/robotic_inference_sdk/
+COPY tools/rsctl/ tools/rsctl/
+WORKDIR /opt/few-shot/applications/few_shot_detection
+COPY applications/few_shot_detection/scripts/ scripts/
+COPY applications/few_shot_detection/src/ src/
+COPY applications/few_shot_detection/pyproject.toml applications/few_shot_detection/setup.py \
+     applications/few_shot_detection/requirements*.txt applications/few_shot_detection/constraints-thor.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip bash ../../setup.sh --env-only nvidia
+
+# 只放原始權重。artifacts 掛載後仍能讀取映像內的 source。
+COPY applications/few_shot_detection/artifacts/sam3/source/ /opt/weights/sam3/source/
+ARG DINO_DIR=dinov3-s
+COPY applications/few_shot_detection/artifacts/${DINO_DIR}/source/ /opt/weights/${DINO_DIR}/source/
+COPY applications/few_shot_detection/native/ native/
+COPY applications/few_shot_detection/config/ config/
+COPY applications/few_shot_detection/build_models.py applications/few_shot_detection/launch_pipeline.py ./
+COPY applications/few_shot_detection/data/gallery/ data/gallery/
+WORKDIR /opt/few-shot
+COPY deployment/scripts/release_start.py deployment/scripts/release_start.py
+ARG PROFILE=efficient
+ENV MODEL_PROFILE=${PROFILE}
+RUN test -s /opt/weights/sam3/source/model.safetensors \
+    && test -s "/opt/weights/$DINO_DIR/source/model.safetensors" \
+    && "$DINOV3_VENV/bin/python" applications/few_shot_detection/build_models.py --help >/dev/null
+ENTRYPOINT ["/opt/few-shot-venv/bin/python", "deployment/scripts/release_start.py"]

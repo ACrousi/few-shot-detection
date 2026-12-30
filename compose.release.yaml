@@ -1,0 +1,20 @@
+name: few-shot-detection-release
+services:
+  detection:
+    image: few-shot-detection:release
+    pull_policy: never
+    runtime: nvidia
+    init: true
+    network_mode: host
+    ipc: host
+    restart: unless-stopped
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+      ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-0}"
+    volumes:
+      - engines:/opt/few-shot/applications/few_shot_detection/artifacts
+      - gallery:/opt/few-shot/applications/few_shot_detection/data
+volumes:
+  engines:
+  gallery:

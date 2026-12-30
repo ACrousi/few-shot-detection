@@ -1,30 +1,24 @@
-# Robotic Suite
+# Robotic Suite 開發工具
 
-以平台為單位執行完整 application pipeline。平台自行管理前處理、模型、後處理、
-記憶體、資料傳輸與資源釋放；suite 提供設定讀取、啟動及環境管理。
+若要執行現有的辨識應用，請從 [few-shot-detection 首頁](../README.md) 開始。本頁供建立新應用或維護共用工具的開發者使用。
 
-```text
-rsctl / application → platforms/<platform>/pipeline.py → 完整計算流程
-```
+[SDK](../packages/robotic_inference_sdk/) 讀取 YAML 並啟動指定的 Python 模組。[rsctl](../tools/rsctl/) 提供範本、環境管理和驗證指令。每個平台自行處理模型與資料傳輸。
 
-沒有共用 backend、tensor schema、stage provider 或抽象基底類別。
-共用 SDK 現在只保留 YAML／程序啟動工具，不傳遞模型中間張量。
+## 建立 CPU 範例
+
+在 Python 虛擬環境中，從專案根目錄執行。
 
 ```bash
 python -m pip install -e 'packages/robotic_inference_sdk[test]' -e tools/rsctl
-python -m pytest -q
 rsctl init --name my_demo --destination generated
 python -m pip install -e generated/my_demo
 rsctl validate --config generated/my_demo/config/default.yaml
 rsctl pipeline-run --config generated/my_demo/config/default.yaml
 ```
 
-產生的 CPU 範例只計算 mean RGB，明確標示 MOCK。NVIDIA／Intel／Qualcomm 的範本入口
-尚待應用實作，直接執行會報錯。few-shot-detection 有自己的真實 NVIDIA pipeline。
+範例標示為 **MOCK**，只計算 RGB 平均值。範本的 Intel、NVIDIA 和 Qualcomm 入口需要自行實作。現有辨識應用已實作 Intel 與 NVIDIA，詳見[平台支援範圍](platform_support.md)。
 
-- [架構與移轉說明](docs/architecture.md)
-- [應用開發](docs/application_development.md)
-- [環境管理](docs/environments.md)
+## 開發參考
 
-舊 InferenceBackend、ModelConfig、registry 與 PlatformProfile API 已移除；使用者需改用
-平台自有程式。Runtime 版本與硬體相容性由各平台 pipeline 驗證。
+- [啟動流程與設定](architecture.md) · [開發新應用](application_development.md) · [管理部署環境](environments.md)
+- [舊版 API 遷移](platform-pipelines.md) · [Suite 歷史驗證紀錄](validation.md)
